@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vantage · AI On-Call Engineer</title>
+<link rel="stylesheet" href="/static/oncall.css">
+</head>
+<body>
+<header class="oc-top">
+  <div class="oc-brand">Vantage <span>· AI On-Call Engineer</span></div>
+  <div id="provider" class="oc-provider"></div>
+</header>
+
+<p id="banner" class="oc-banner" hidden></p>
+
+<section id="login-view" class="oc-login">
+  <form id="login-form" class="oc-card oc-login__card">
+    <h1>Sign in</h1>
+    <label>Username <input id="login-user" autocomplete="username" value="demo"></label>
+    <label>Password <input id="login-pass" type="password" autocomplete="current-password"></label>
+    <button type="submit" class="oc-primary">Sign in</button>
+    <p class="oc-muted oc-small">Demo login: <code>demo</code> / <code>vantage-demo-2026</code></p>
+  </form>
+</section>
+
+<main id="desk-view" hidden class="oc-desk">
+  <section class="oc-card oc-sim">
+    <h2>Call simulator</h2>
+    <p class="oc-muted oc-small">Type what the customer says on the phone. The agent retrieves from
+      the ingested manuals and answers — grounded, cited, one step at a time. Nothing is invented.</p>
+
+    <div class="oc-device">
+      <label>Printer model <input id="device-model" value="BENTSAI B10"></label>
+      <label>Family <input id="device-family" value="bentsai"></label>
+    </div>
+
+    <div id="transcript" class="oc-transcript" aria-live="polite"></div>
+
+    <form id="ask-form" class="oc-ask">
+      <input id="utterance" placeholder="e.g. the print is coming out faded" autocomplete="off">
+      <button type="button" class="oc-secondary" id="mic-btn" title="Speak (uses your browser mic)">🎤 Speak</button>
+      <button type="submit" class="oc-primary" id="ask-btn">Ask</button>
+    </form>
+    <div class="oc-voice-row">
+      <label class="oc-voice-toggle"><input type="checkbox" id="speak-replies" checked> Read replies aloud (Bulbul)</label>
+      <label class="oc-voice-toggle">Voice
+        <select id="lang">
+          <option value="auto">Auto-detect</option>
+          <option value="en-IN">English (Indian)</option>
+          <option value="hi-IN">हिंदी Hindi</option>
+        </select>
+      </label>
+    </div>
+    <div class="oc-quick" id="quick"></div>
+  </section>
+
+  <aside class="oc-card oc-kb">
+    <h2>Knowledge base</h2>
+    <div id="kb-stats" class="oc-kb__stats"></div>
+    <button id="seed-btn" type="button" class="oc-secondary">Seed demo manual (BENTSAI B10)</button>
+    <div id="kb-docs" class="oc-kb__docs"></div>
+    <button id="signout" type="button" class="oc-link">Sign out</button>
+  </aside>
+</main>
+
+<script src="/static/oncall.js" type="module"></script>
+</body>
+</html>

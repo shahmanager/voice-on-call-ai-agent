@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.db
+.venv/
+.venv-voice/
+# Secrets: the filled-in env file is never committed; .env.example is the tracked template.
+.env
+*.log

@@ -1,0 +1,33 @@
+# Voice On-Call AI Agent — dependency surface
+# ------------------------------------------------------------------------------
+# Deliberately tiny. The BRAIN needs nothing but Python 3.11+ stdlib.
+# The STREAMING VOICE LOOP needs Pipecat, and should live in its OWN venv.
+
+# --- The brain (src/: oncall_engineer / oncall_kb / oncall_persona / voice_gateway)
+# Python 3.11+ stdlib only — NO pip install needed:
+#   http access .......... urllib (voice_gateway calls Sarvam by hand — no `requests` dep)
+#   knowledge base ....... sqlite3 + FTS5 (ships with CPython; degrades to token-overlap if absent)
+#   dates ................ datetime.UTC  ← REQUIRES Python 3.11 or newer
+# BUT: these modules import agent_runtime + ai_gateway, which live in the PLATFORM
+#   (../launch_sprint/service_ops_demo/). Running under the platform (app.py) is automatic;
+#   running anything from src/ on its own needs that dir on the path:
+#     set PYTHONPATH=..\launch_sprint\service_ops_demo
+
+# --- The real-time streaming loop (voice_pipecat.py) — INSTALL IN A SEPARATE VENV
+# It downgrades onnxruntime/protobuf, so keep it off the platform's pinned deps.
+#   pip install "pipecat-ai[sarvam,silero,local-smart-turn,websocket]==1.7.0"
+# Pinned to the version this pipeline was assembled and verified against:
+pipecat-ai[sarvam,silero,local-smart-turn,websocket]==1.7.0
+
+# --- Runtime configuration (environment variables, never committed) ---
+#   SARVAM_API_KEY ....... Saaras v3 STT + Bulbul v2 TTS + translate   (voice_gateway.py)
+#   ONCALL_REASONER_PROVIDER  openrouter (default), nvidia, gemini, or local
+#   OPENROUTER_API_KEY ... OpenRouter pilot key
+#   NVIDIA_API_KEY ....... NVIDIA hosted pilot key
+#   GEMINI_API_KEY ....... Gemini AI Studio key (OpenAI-compatible endpoint)
+#   LOCAL_BASE_URL ....... local OpenAI-compatible server, loopback HTTP allowed
+#   VOBIZ_WEBHOOK_SECRET . deployment-owned secret configured as Vobiz x-oncall-token
+#   SARVAM_TTS_MODEL ..... defaults to bulbul:v2
+#   SARVAM_TTS_VOICE ..... defaults to supported v2 voice anushka; do not use shubh on v2
+#   VANTAGE_DB ........... SQLite path for KB + orders + tickets (default: demo.db)
+#   ONCALL_VOICE_MODEL ... optional model id override for the streaming loop
