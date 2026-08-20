@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import oncall_kb
 import oncall_engineer
+import agent_toolkit
 from agent_runtime import ApprovalRequired
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
 from reasoner import ClauseAggregator, ReasonerConfig, normalize_for_speech
@@ -174,6 +175,54 @@ class ControllerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaises(oncall_engineer.OncallError):
                 oncall_engineer.record_order(Path(temp) / "agent.db", product="ink")
+
+
+class ToolkitTests(unittest.TestCase):
+    def test_config_customizes_the_action_set(self):
+        reg = agent_toolkit.ToolkitRegistry.from_config({"actions": [
+            {"key": "warranty_claim", "label": "Warranty claim", "description": "x",
+             "target": "record", "fields": [{"name": "serial", "required": True}]},
+            {"key": "log_complaint", "disabled": True},
+        ]})
+        keys = [a["key"] for a in reg.manifest()]
+        self.assertIn("warranty_claim", keys)          # client added
+        self.assertNotIn("log_complaint", keys)         # client disabled
+        self.assertIn("log_order", keys)                # default kept
+
+    def test_side_effect_requires_approval_then_logs_and_dedupes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "tk.db"
+            with self.assertRaises(ApprovalRequired):
+                agent_toolkit.log_action(db, "log_order", {"product": "B10 ink"}, tenant_id="a")
+            first = agent_toolkit.log_action(db, "schedule_callback",
+                {"phone": "99", "window": "5pm"}, tenant_id="a", approval_id=1,
+                idempotency_key="cb-1")
+            second = agent_toolkit.log_action(db, "schedule_callback",
+                {"phone": "99", "window": "5pm"}, tenant_id="a", approval_id=1,
+                idempotency_key="cb-1")
+            self.assertEqual(first["record_id"], second["record_id"])
+            self.assertTrue(second["duplicate"])
+
+    def test_number_field_rejects_boolean(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(agent_toolkit.ToolkitError):
+                agent_toolkit.log_action(Path(temp) / "tk.db", "log_order",
+                    {"product": "x", "quantity": True}, tenant_id="a", approval_id=1)
+
+    def test_records_and_counts_are_tenant_scoped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "tk.db"
+            agent_toolkit.log_action(db, "log_order", {"product": "ink"}, tenant_id="a",
+                                     approval_id=1)
+            agent_toolkit.log_action(db, "schedule_callback", {"phone": "1", "window": "now"},
+                                     tenant_id="a", approval_id=1)
+            self.assertEqual(agent_toolkit.list_records(db, tenant_id="b"), [])
+            wb_a = agent_toolkit.workbench(db, tenant_id="a")
+            wb_b = agent_toolkit.workbench(db, tenant_id="b")
+            self.assertEqual(wb_a["counts"]["orders"], 1)
+            self.assertEqual(wb_a["counts"]["records"], 1)
+            self.assertEqual(wb_b["counts"]["orders"], 0)
+            self.assertEqual(wb_b["counts"]["records"], 0)
 
 
 if __name__ == "__main__":

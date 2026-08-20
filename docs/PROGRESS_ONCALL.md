@@ -77,6 +77,20 @@ system · ⬜ planned.
 
 ## Log (newest first)
 
+- **Agent Workbench + customizable toolkit (this session).** New `agent_toolkit.py` — a
+  client-configurable action registry (order / ticket / escalation / callback / complaint by
+  default; add/override/disable via the `oncall.actions` manifest key) over a generic
+  `oncall_records` table, so a new action type needs no schema migration. One write path,
+  `log_action`, used by **both** the agent (direct, in-process) and the dashboard (HTTP
+  `/api/v1/oncall/action`). New screen `ui/agent_workbench.*`: a live board (orders / tickets /
+  escalations / records + tenant-scoped counts, auto-refresh) with a form rendered from the
+  client's toolkit; confirming there is the approval a side-effect action needs. **Demonstrated in
+  browser** — a service ticket submitted through the UI appeared live and the count incremented;
+  a ticket without approval was refused (403). Voice equipped via `voice_pipecat.log_call_action`
+  (same toolkit; caller's spoken "yes" = approval). Design of record: `SPEC_AGENT_TOOLKIT.md`.
+  *Bug found & fixed by running it:* `oncall_engineer.dashboard()` computed its counts without
+  `tenant_id`, so every non-default client saw 0 orders/tickets while the lists were correct — a
+  tenant-isolation defect; counts are now tenant-scoped. 16/16 voice-core tests pass.
 - **Dependencies configured + migration bug fixed (this session).** Installed the `[websocket]`
   extra (fastapi + uvicorn) — the only gap; the voice service now boots and `/health` returns
   200. Verified the full pipecat import graph (25 symbols) and that `torch` is unnecessary

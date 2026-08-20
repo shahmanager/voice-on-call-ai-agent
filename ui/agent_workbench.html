@@ -1,0 +1,68 @@
+<title>Vantage · Agent Workbench</title>
+<link rel="stylesheet" href="/static/agent_workbench.css" />
+
+<div id="login" class="overlay">
+  <form id="login-form" class="card">
+    <h1>Agent Workbench</h1>
+    <p class="muted">The dashboard where the On-Call agent logs its work.</p>
+    <label>Username <input id="username" autocomplete="username" value="demo" /></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" /></label>
+    <button type="submit">Sign in</button>
+    <p id="login-error" class="error" role="alert" hidden></p>
+  </form>
+</div>
+
+<main id="desk" hidden>
+  <header class="topbar">
+    <div>
+      <h1>Agent Workbench</h1>
+      <p class="muted" id="who"></p>
+    </div>
+    <div class="topbar-actions">
+      <span id="live-dot" class="dot" title="auto-refreshing"></span>
+      <button id="refresh" class="ghost">Refresh</button>
+      <button id="signout" class="ghost">Sign out</button>
+    </div>
+  </header>
+
+  <section class="counts" id="counts"></section>
+
+  <div class="grid">
+    <section class="panel" id="action-panel">
+      <h2>Log an action</h2>
+      <p class="muted">The agent's toolkit — configurable per client. Confirming here is the
+        human approval a side-effect action requires.</p>
+      <label>Action
+        <select id="action-select"></select>
+      </label>
+      <p class="muted" id="action-desc"></p>
+      <div id="action-fields"></div>
+      <label>Call ID <span class="muted">(optional)</span>
+        <input id="action-call-id" placeholder="e.g. call-1042" />
+      </label>
+      <button id="action-submit">Confirm &amp; log</button>
+      <p id="action-result" class="result" role="status" hidden></p>
+    </section>
+
+    <section class="feed">
+      <div class="feed-block">
+        <h2>Orders <span class="tag" id="tag-orders">0</span></h2>
+        <div id="orders" class="rows"></div>
+      </div>
+      <div class="feed-block">
+        <h2>Service tickets <span class="tag" id="tag-tickets">0</span></h2>
+        <div id="tickets" class="rows"></div>
+      </div>
+      <div class="feed-block">
+        <h2>Escalations <span class="tag" id="tag-escalations">0</span></h2>
+        <div id="escalations" class="rows"></div>
+      </div>
+      <div class="feed-block">
+        <h2>Other records <span class="tag" id="tag-records">0</span></h2>
+        <div id="records" class="rows"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="/static/agent_workbench.js"></script>

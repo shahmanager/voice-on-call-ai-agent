@@ -277,9 +277,12 @@ def dashboard(db_path: Path, limit: int = 15, *, tenant_id: str = "default") -> 
         "orders": orders,
         "actions": actions,
         "counts": {
-            "orders": len(list_orders(db_path, 100)),
-            "tickets": sum(1 for a in list_actions(db_path, limit=100) if a["kind"] == "ticket"),
-            "escalations": sum(1 for a in list_actions(db_path, limit=100)
+            # Counts MUST be tenant-scoped like the lists above; passing no tenant_id here counted
+            # the 'default' tenant and reported 0 for every real client — a tenant-isolation bug.
+            "orders": len(list_orders(db_path, 100, tenant_id=tenant_id)),
+            "tickets": sum(1 for a in list_actions(db_path, limit=100, tenant_id=tenant_id)
+                           if a["kind"] == "ticket"),
+            "escalations": sum(1 for a in list_actions(db_path, limit=100, tenant_id=tenant_id)
                                if a["kind"] == "escalation"),
         },
     }

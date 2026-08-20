@@ -50,17 +50,19 @@ voice-on-call-ai-agent/
 │   ├── oncall_session.py    PER-CALL STATE. Tenant/call isolation and three-call capacity.
 │   ├── reasoner.py          STREAMING LLM. OpenRouter/NVIDIA/Gemini/local behind one contract.
 │   ├── vobiz_serializer.py  TELEPHONY MEDIA. Vobiz start/media/play/checkpoint/clear protocol.
-│   └── voice_pipecat.py     THE LIVE CALL. Vobiz ⇄ Pipecat ⇄ grounded brain ⇄ Sarvam.
+│   ├── voice_pipecat.py     THE LIVE CALL. Vobiz ⇄ Pipecat ⇄ grounded brain ⇄ Sarvam.
+│   └── agent_toolkit.py     WHAT IT DOES. Client-configurable actions (order/ticket/callback/…)
+│   ·                          over one write path used by both the agent and the dashboard.
 │   ·  (imports agent_runtime + ai_gateway from the platform — see the seam note above)
-├── ui/                    ← the browser "Call Simulator" desk (static, framework-free)
-│   ├── oncall.html
-│   ├── oncall.js
-│   └── oncall.css
+├── ui/                    ← browser screens (static, framework-free)
+│   ├── oncall.html/js/css        the Call Simulator (talk to the agent)
+│   └── agent_workbench.html/js/css   the Agent Workbench (live dashboard + toolkit form)
 └── docs/
     ├── ARCHITECTURE.md      the flow, the layers, and a file-by-file tour — read this second.
     ├── INTEGRATION.md       exactly how this plugs into the Vantage platform (routes, module spec).
     ├── LIVE_CALL_RUNBOOK.md Vobiz/Sarvam configuration, cost calibration, and go-live checks.
-    ├── SPEC_ONCALL_ENGINEER.md   the design of record (what it must/won't do; acceptance criteria).
+    ├── SPEC_ONCALL_ENGINEER.md   the agent's design of record (what it must/won't do).
+    ├── SPEC_AGENT_TOOLKIT.md     the dashboard + toolkit design of record (customization, write path).
     └── PROGRESS_ONCALL.md        the living roadmap: what's built & demoed vs. built-untested vs. planned.
 ```
 

@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import agent_toolkit
 import oncall_engineer
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
 from reasoner import (ClauseAggregator, FallbackReasoner, ReasonerConfig, ReasonerError,
@@ -26,6 +27,36 @@ MAX_CALLS = int(os.environ.get("ONCALL_MAX_CALLS", "3"))
 SESSIONS = SessionRegistry(max_calls=MAX_CALLS)
 _TASKS: dict[tuple[str, str], Any] = {}
 _ACKS = ("Got it.", "Okay, let me check that.", "One moment, I am checking.")
+
+# The agent's write toolkit — the SAME module the dashboard uses (agent_toolkit / oncall_records),
+# so an order logged on a call and one logged on the Workbench are one system. Actions are
+# client-configurable; a live deployment builds this from the client manifest.
+TOOLKIT = agent_toolkit.ToolkitRegistry()
+
+
+async def log_call_action(session: CallSession, action_key: str, fields: dict[str, Any], *,
+                          confirmed: bool) -> dict[str, Any]:
+    """Log an agent action (order/ticket/callback/…) from a live call to the dashboard.
+
+    The single write seam the voice agent uses to *act*, mirroring the dashboard's /action route.
+    A side-effect action writes ONLY when the caller has confirmed — that spoken "yes" is the
+    approval the toolkit requires, exactly as a dispatcher's click is on the screen. Returns
+    ``{"needs_confirmation": True, ...}`` when not yet confirmed, so the controller asks first and
+    never logs an order the caller did not agree to. Runs the DB write off the event loop.
+    """
+    action = TOOLKIT.get(action_key)                      # ToolkitError if the client disabled it
+    if action.side_effect and not confirmed:
+        return {"needs_confirmation": True, "action": action.key, "label": action.label}
+    # A confirmed call action is approved by the caller; the generation token stamps which turn.
+    approval_id = session.generation + 1
+    result = await asyncio.to_thread(
+        agent_toolkit.log_action, DB, action_key, fields, registry=TOOLKIT,
+        tenant_id=session.tenant_id, call_id=session.call_id, client=session.client,
+        created_by="voice-agent", approval_id=approval_id,
+        idempotency_key=f"{session.call_id}:{action_key}:{session.generation}")
+    _event("action_logged", session, action=action_key, target=result.get("target"),
+           duplicate=bool(result.get("duplicate")))
+    return result
 
 
 def _event(name: str, session: CallSession, **fields: Any) -> None:
