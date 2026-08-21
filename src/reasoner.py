@@ -51,7 +51,7 @@ class ReasonerConfig:
             model = {
                 "openrouter": "google/gemini-2.5-flash-lite",
                 "nvidia": "meta/llama-3.1-8b-instruct",
-                "gemini": "gemini-2.5-flash-lite",
+                "gemini": "gemini-3.5-flash-lite",   # 2.5-flash-lite is retired for new keys (404)
                 "local": "Qwen3-8B-AWQ",
             }[name]
         return cls(name, base, os.environ.get(key_name, "").strip(), model[:160])

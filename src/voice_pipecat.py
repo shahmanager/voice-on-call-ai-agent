@@ -17,16 +17,29 @@ from typing import Any
 
 import agent_toolkit
 import oncall_engineer
+from oncall_persona import DEFAULT_PERSONA
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
 from reasoner import (ClauseAggregator, FallbackReasoner, ReasonerConfig, ReasonerError,
                       configured_reasoners_from_env, normalize_for_speech)
 from vobiz_serializer import VobizFrameSerializer, VobizProtocol
 
+# FastAPI resolves an endpoint's parameter annotations with get_type_hints against the endpoint's
+# MODULE globals. Because this file uses `from __future__ import annotations`, the create_app
+# endpoints carry the annotations as the *strings* "WebSocket"/"Request"; a function-local import
+# inside create_app is invisible to that resolution, so FastAPI cannot see that `websocket` is a
+# WebSocket, silently registers the route, and never invokes the handler (the connection is denied
+# before it runs — which also breaks the real Vobiz call, not just a local test). Importing the
+# annotated types HERE, at module scope, is what makes those hints resolve. Guarded because
+# fastapi is only present in the isolated voice venv.
+try:
+    from fastapi import Request, WebSocket
+except ImportError:  # pragma: no cover - the text brain runs without the voice deps
+    Request = WebSocket = None  # type: ignore[assignment,misc]
+
 DB = Path(os.environ.get("VANTAGE_DB", "demo.db"))
 MAX_CALLS = int(os.environ.get("ONCALL_MAX_CALLS", "3"))
 SESSIONS = SessionRegistry(max_calls=MAX_CALLS)
 _TASKS: dict[tuple[str, str], Any] = {}
-_ACKS = ("Got it.", "Okay, let me check that.", "One moment, I am checking.")
 
 # The agent's write toolkit — the SAME module the dashboard uses (agent_toolkit / oncall_records),
 # so an order logged on a call and one logged on the Workbench are one system. Actions are
@@ -180,8 +193,13 @@ def build_task(websocket: Any, session: CallSession):
                 await self.push_frame(ResponseEnd())
                 await asyncio.to_thread(oncall_engineer.finalize_turn, prepared, fallback, mode="deterministic")
                 return
-            if prepared.retrieval.get("found") and self._turn_count % 3 == 0:
-                await self.push_frame(TextFrame(_ACKS[self._turn_count % len(_ACKS)] + " "))
+            # Immediate filler on a grounded technical turn: the caller hears "let me check the
+            # specifications" within ~300ms while the ~1s LLM runs behind it, so the perceived
+            # first response is sub-second and the answer follows seamlessly. This is both the
+            # human touch and the latency mask. TTS speaks this clause before the answer's first.
+            if prepared.retrieval.get("found"):
+                await self.push_frame(TextFrame(DEFAULT_PERSONA.thinking_filler(self._turn_count) + " "))
+                session.metrics["fillers"] = session.metrics.get("fillers", 0.0) + 1
             system, user = oncall_engineer.streaming_prompt(prepared)
             aggregator, full = ClauseAggregator(min_chars=18, max_chars=130), []
             first_token = False
@@ -230,7 +248,8 @@ def build_task(websocket: Any, session: CallSession):
     strategies = p["UserTurnStrategies"](stop=[p["TurnAnalyzerUserTurnStopStrategy"](
         turn_analyzer=p["LocalSmartTurnAnalyzerV3"]())])
     user_params = p["LLMUserAggregatorParams"](
-        vad_analyzer=vad, user_turn_strategies=strategies, user_turn_stop_timeout=1.2)
+        vad_analyzer=vad, user_turn_strategies=strategies,
+        user_turn_stop_timeout=float(os.environ.get("ONCALL_TURN_STOP_TIMEOUT", "0.6")))
     transport = p["FastAPIWebsocketTransport"](websocket=websocket,
         params=p["FastAPIWebsocketParams"](audio_in_enabled=True, audio_out_enabled=True,
             audio_in_sample_rate=16000, audio_out_sample_rate=24000,
@@ -239,11 +258,14 @@ def build_task(websocket: Any, session: CallSession):
     stt = p["SarvamSTTService"](api_key=sarvam_key, sample_rate=16000, mode="codemix",
         settings=p["SarvamSTTService"].Settings(model="saaras:v3", language=None))
     tts = p["SarvamTTSService"](api_key=sarvam_key, sample_rate=24000,
+        # NB: do NOT set min_buffer_size — Sarvam's TTS WebSocket rejects it in the config
+        # ("Input parameters has to be a valid...") and closes the socket immediately, so no
+        # audio is ever produced. Reproduced directly against wss://api.sarvam.ai/text-to-speech/ws:
+        # every other field is accepted; min_buffer_size alone triggers the reject.
         settings=p["SarvamTTSService"].Settings(
             model=os.environ.get("SARVAM_TTS_MODEL", "bulbul:v2"),
             voice=os.environ.get("SARVAM_TTS_VOICE", "anushka"),
-            language=p["Language"].EN_IN, min_buffer_size=18,
-            max_chunk_length=140, pace=1.03))
+            language=p["Language"].EN_IN, max_chunk_length=140, pace=1.03))
     context = p["LLMContext"](messages=[])
     aggregators = p["LLMContextAggregatorPair"](context, user_params=user_params)
     pipeline = p["Pipeline"]([transport.input(),
@@ -271,7 +293,8 @@ def create_app():
         return {"ok": True, "active_calls": SESSIONS.active_count, "capacity": MAX_CALLS,
                 "reasoner": config.provider, "reasoner_configured": bool(available),
                 "reasoner_fallbacks": [item.provider for item in available[1:]],
-                "sarvam_configured": bool(os.environ.get("SARVAM_API_KEY"))}
+                "sarvam_configured": bool(os.environ.get("SARVAM_API_KEY")),
+                "webhook_secret_set": bool(os.environ.get("VOBIZ_WEBHOOK_SECRET"))}
 
     @app.websocket("/vobiz/media")
     async def vobiz_media(websocket: WebSocket):
@@ -294,6 +317,13 @@ def create_app():
         try:
             task, runner = build_task(websocket, session)
             _TASKS[session.key] = task
+            # Speak first: a time-aware greeting queued before the pipeline runs, so the agent
+            # opens the call ("Good morning! You've reached Bright Office Products...") instead of
+            # waiting for the caller — the single biggest "this is a person" signal on pickup.
+            from pipecat.frames.frames import TextFrame
+            greeting = DEFAULT_PERSONA.opening_greeting(hour=time.localtime().tm_hour)
+            await task.queue_frames([TextFrame(greeting + " ")])
+            _event("greeting", session, hour=time.localtime().tm_hour)
             await runner.run(task)
         except Exception as exc:
             _event("call_error", session, error_type=type(exc).__name__)

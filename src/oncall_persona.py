@@ -15,6 +15,27 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+def time_of_day(hour: int) -> str:
+    """Map a 24-h hour to a spoken part of day. Late night folds into 'evening' — never
+    'good night', which a caller hears as goodbye."""
+    if 5 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 17:
+        return "afternoon"
+    return "evening"
+
+
+# Said immediately while a grounded lookup + the LLM run (~1s) behind it, so the caller hears a
+# response in ~300ms and the answer follows seamlessly. This is both the human touch and the
+# latency mask. Rotated so a long call never repeats the same line twice running.
+THINKING_FILLERS: tuple[str, ...] = (
+    "One moment, let me check that for you.",
+    "Sure, let me pull up the specifications.",
+    "Let me check the manual on that, one moment.",
+    "Okay, checking that for you now.",
+)
+
+
 @dataclass(frozen=True)
 class Persona:
     agent_name: str
@@ -27,6 +48,17 @@ class Persona:
 
     def identity_line(self) -> str:
         return f"{self.agent_name}, a {self.role} at {self.company}, {self.location}"
+
+    def opening_greeting(self, *, hour: int, caller_name: str = "") -> str:
+        """The proactive line the agent speaks the instant the call connects — time-aware, warm,
+        and naming the company so the caller knows they reached the right place."""
+        name = f" {caller_name}" if caller_name else ""
+        return (f"Good {time_of_day(hour)}{name}! You've reached {self.company}. "
+                f"This is {self.agent_name}. How can I help you today?")
+
+    def thinking_filler(self, turn: int) -> str:
+        """A short 'let me check' line, rotated by turn so it never repeats back to back."""
+        return THINKING_FILLERS[turn % len(THINKING_FILLERS)]
 
     def system_prompt(self, *, device: str = "", caller_name: str = "") -> str:
         """Assemble the full conversational policy as one system prompt.
