@@ -206,6 +206,31 @@ class ClauseAggregator:
         return [tail] if tail else []
 
 
+# The agent asks for an action by ending its reply with a machine tag the caller never hears:
+#   [[ACTION:log_order product="B10 black ink" quantity="2"]]
+# The controller extracts these, strips them from the spoken text, and runs them through the
+# toolkit (which validates + approval-gates). The tag is emitted ONLY after the caller confirms,
+# so its presence IS the caller's yes. Kept deliberately simple (no tool-calling API needed):
+# plain streamed text, a strict regex, and the toolkit as the real gate.
+_ACTION_TAG = re.compile(r"\[\[\s*ACTION\s*:\s*([a-zA-Z0-9_]+)\s*(.*?)\]\]", re.DOTALL)
+_ACTION_FIELD = re.compile(r'([a-zA-Z0-9_]+)\s*=\s*"([^"]*)"')
+
+
+def extract_actions(text: str) -> tuple[str, list[dict]]:
+    """Pull any [[ACTION:...]] tags out of a reply.
+
+    Returns (clean_text_without_tags, [{"key": str, "fields": {name: value}}, ...]). The clean
+    text is what gets spoken; the actions are what the agent wants logged. A malformed tag simply
+    yields no fields and is still removed from the spoken text, so a caller never hears one.
+    """
+    actions: list[dict] = []
+    for match in _ACTION_TAG.finditer(str(text)):
+        fields = {name: value for name, value in _ACTION_FIELD.findall(match.group(2))}
+        actions.append({"key": match.group(1), "fields": fields})
+    clean = _ACTION_TAG.sub("", str(text))
+    return clean, actions
+
+
 _MARKDOWN = re.compile(r"[*_`#>|\[\]{}]")
 
 

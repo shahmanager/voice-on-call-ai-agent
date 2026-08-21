@@ -143,7 +143,9 @@ class ActionType:
 DEFAULT_ACTIONS: tuple[ActionType, ...] = (
     ActionType(
         "log_order", "Log an order", "Capture a product order or sales lead for the sales team.",
-        (Field("product", required=True), Field("quantity", type="number"),
+        # quantity is text, not number: on a call it arrives spoken ("two", "a dozen") as often
+        # as a digit, and the order is a sales lead a human confirms — not an arithmetic field.
+        (Field("product", required=True), Field("quantity", type="text"),
          Field("customer_name"), Field("notes")),
         side_effect=True, target="order"),
     ActionType(

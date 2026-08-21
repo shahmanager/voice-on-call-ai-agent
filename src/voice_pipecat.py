@@ -20,7 +20,7 @@ import oncall_engineer
 from oncall_persona import DEFAULT_PERSONA
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
 from reasoner import (ClauseAggregator, FallbackReasoner, ReasonerConfig, ReasonerError,
-                      configured_reasoners_from_env, normalize_for_speech)
+                      configured_reasoners_from_env, extract_actions, normalize_for_speech)
 from vobiz_serializer import VobizFrameSerializer, VobizProtocol
 
 # FastAPI resolves an endpoint's parameter annotations with get_type_hints against the endpoint's
@@ -216,15 +216,28 @@ def build_task(websocket: Any, session: CallSession):
                                model=reasoner.active_config.model)
                     full.append(delta)
                     for clause in aggregator.feed(delta):
-                        spoken = normalize_for_speech(clause)
+                        # Strip any [[ACTION:...]] tag BEFORE speaking — the caller never hears it.
+                        clean, _ = extract_actions(clause)
+                        spoken = normalize_for_speech(clean)
                         if spoken and session.is_current(generation):
                             await self.push_frame(TextFrame(spoken + " "))
                 for clause in aggregator.flush():
-                    spoken = normalize_for_speech(clause)
+                    clean, _ = extract_actions(clause)
+                    spoken = normalize_for_speech(clean)
                     if spoken and session.is_current(generation):
                         await self.push_frame(TextFrame(spoken + " "))
+                # The model asks for writes with tags in the full reply; execute them now that the
+                # caller has confirmed (the tag's presence is that yes). The toolkit validates and
+                # approval-gates each; a bad/unknown tag is logged and skipped, never spoken.
+                spoken_text, requested = extract_actions("".join(full))
+                for act in requested:
+                    try:
+                        await log_call_action(session, act["key"], act["fields"], confirmed=True)
+                    except Exception as exc:  # noqa: BLE001 - one bad tag must not drop the call
+                        _event("action_failed", session, action=act.get("key"),
+                               error_type=type(exc).__name__)
                 provider = reasoner.active_config.provider if reasoner.active_config else config.provider
-                reply, mode = normalize_for_speech("".join(full)) or fallback, f"model:{provider}"
+                reply, mode = normalize_for_speech(spoken_text) or fallback, f"model:{provider}"
             except ReasonerError:
                 if full:
                     provider = reasoner.active_config.provider if reasoner.active_config else config.provider

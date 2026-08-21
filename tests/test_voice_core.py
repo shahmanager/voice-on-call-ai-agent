@@ -14,7 +14,7 @@ import oncall_engineer
 import agent_toolkit
 from agent_runtime import ApprovalRequired
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
-from reasoner import ClauseAggregator, ReasonerConfig, normalize_for_speech
+from reasoner import ClauseAggregator, ReasonerConfig, extract_actions, normalize_for_speech
 from vobiz_serializer import VobizProtocol, VobizProtocolError
 
 
@@ -177,6 +177,34 @@ class ControllerTests(unittest.TestCase):
                 oncall_engineer.record_order(Path(temp) / "agent.db", product="ink")
 
 
+class ActionTagTests(unittest.TestCase):
+    def test_tag_is_extracted_and_stripped_from_speech(self):
+        reply = ('You are all set, I will place that order now. '
+                 '[[ACTION:log_order product="B10 black ink" quantity="2"]]')
+        clean, actions = extract_actions(reply)
+        self.assertNotIn("ACTION", clean)
+        self.assertNotIn("[[", clean)
+        self.assertEqual(clean.strip(), "You are all set, I will place that order now.")
+        self.assertEqual(actions, [{"key": "log_order",
+                                    "fields": {"product": "B10 black ink", "quantity": "2"}}])
+
+    def test_no_tag_leaves_text_untouched(self):
+        clean, actions = extract_actions("Please wipe the nozzles gently.")
+        self.assertEqual(clean, "Please wipe the nozzles gently.")
+        self.assertEqual(actions, [])
+
+    def test_extracted_action_logs_through_the_toolkit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "a.db"
+            _, actions = extract_actions('Done. [[ACTION:raise_ticket summary="wont power on" '
+                                         'severity="high"]]')
+            act = actions[0]
+            out = agent_toolkit.log_action(db, act["key"], act["fields"], tenant_id="bop",
+                                           approval_id=1)          # caller-confirmed => approved
+            self.assertEqual(out["target"], "ticket")
+            self.assertFalse(out["duplicate"])
+
+
 class ToolkitTests(unittest.TestCase):
     def test_config_customizes_the_action_set(self):
         reg = agent_toolkit.ToolkitRegistry.from_config({"actions": [
@@ -204,10 +232,11 @@ class ToolkitTests(unittest.TestCase):
             self.assertTrue(second["duplicate"])
 
     def test_number_field_rejects_boolean(self):
-        with tempfile.TemporaryDirectory() as temp:
-            with self.assertRaises(agent_toolkit.ToolkitError):
-                agent_toolkit.log_action(Path(temp) / "tk.db", "log_order",
-                    {"product": "x", "quantity": True}, tenant_id="a", approval_id=1)
+        field = agent_toolkit.Field("count", type="number")
+        with self.assertRaises(agent_toolkit.ToolkitError):
+            field.coerce(True)            # bool is a subclass of int; must not satisfy a number
+        self.assertEqual(field.coerce("3"), 3)
+        self.assertEqual(field.coerce("2.5"), 2.5)
 
     def test_records_and_counts_are_tenant_scoped(self):
         with tempfile.TemporaryDirectory() as temp:
