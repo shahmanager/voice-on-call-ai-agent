@@ -347,7 +347,9 @@ async function call(){
   micCtx=new AudioContext({sampleRate:16000});
   stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
   const cid="web-"+Math.random().toString(36).slice(2,8);
-  ws=new WebSocket(`ws://${location.host}/vobiz/media?token=${TOKEN}&tenant_id=bop&call_id=${cid}&device_family=bentsai&client=bop`);
+  // wss when the page is HTTPS (e.g. via ngrok on a phone) -- a browser blocks ws:// on https.
+  const wsProto=location.protocol==="https:"?"wss":"ws";
+  ws=new WebSocket(`${wsProto}://${location.host}/vobiz/media?token=${TOKEN}&tenant_id=bop&call_id=${cid}&device_family=bentsai&client=bop`);
   ws.onopen=()=>{
     status("Connected — say hello");
     ws.send(JSON.stringify({event:"start",streamId:"web",start:{mediaFormat:{encoding:"audio/x-l16",sampleRate:16000}}}));
