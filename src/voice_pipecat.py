@@ -276,8 +276,11 @@ def build_task(websocket: Any, session: CallSession):
         # audio is ever produced. Reproduced directly against wss://api.sarvam.ai/text-to-speech/ws:
         # every other field is accepted; min_buffer_size alone triggers the reject.
         settings=p["SarvamTTSService"].Settings(
+            # Shubh is male -> a male speaker. "anushka" (female) was the mismatch that made the
+            # voice sound wrong. abhilash = bulbul:v2 male; for a newer/more natural voice set
+            # SARVAM_TTS_MODEL=bulbul:v3 and SARVAM_TTS_VOICE to a v3 male (aditya/dev/rohan/amit).
             model=os.environ.get("SARVAM_TTS_MODEL", "bulbul:v2"),
-            voice=os.environ.get("SARVAM_TTS_VOICE", "anushka"),
+            voice=os.environ.get("SARVAM_TTS_VOICE", "abhilash"),
             language=p["Language"].EN_IN, max_chunk_length=140, pace=1.03))
     context = p["LLMContext"](messages=[])
     aggregators = p["LLMContextAggregatorPair"](context, user_params=user_params)
@@ -311,6 +314,9 @@ _LIVE_HTML = r"""<!doctype html><html><head><meta charset="utf-8"><title>Talk to
   <button id="call">Call Shubh</button>
   <button id="hang">Hang up</button>
   <div id="status"><span class="dot"></span>Not connected</div>
+  <div style="margin-top:14px"><div style="font-size:11px;color:#93a1b0;text-align:left;margin-bottom:4px">your mic</div>
+    <div style="background:#0e1116;border:1px solid #2a323d;border-radius:6px;height:12px;overflow:hidden">
+      <div id="mic" style="height:100%;width:0;background:#3fb950;transition:width .05s"></div></div></div>
 </div>
 <script>
 const TOKEN="__TOKEN__";
@@ -342,7 +348,10 @@ async function call(){
     proc.onaudioprocess=e=>{
       if(!ws||ws.readyState!==1)return;
       const f=e.inputBuffer.getChannelData(0),i16=new Int16Array(f.length);
-      for(let i=0;i<f.length;i++){let v=f[i]*32768;i16[i]=v<-32768?-32768:v>32767?32767:v;}
+      let sum=0;
+      for(let i=0;i<f.length;i++){let v=f[i]*32768;i16[i]=v<-32768?-32768:v>32767?32767:v;sum+=f[i]*f[i];}
+      const level=Math.min(100,Math.round(Math.sqrt(sum/f.length)*300));  // mic RMS -> bar
+      $("mic").style.width=level+"%";
       ws.send(JSON.stringify({event:"media",streamId:"web",media:{payload:b64FromBytes(new Uint8Array(i16.buffer))}}));
     };
   };
