@@ -292,12 +292,89 @@ def build_task(websocket: Any, session: CallSession):
     return task, p["PipelineRunner"]()
 
 
+_LIVE_HTML = r"""<!doctype html><html><head><meta charset="utf-8"><title>Talk to Shubh</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body{font:16px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;background:#0e1116;color:#e6edf3;
+       margin:0;display:grid;place-items:center;min-height:100vh}
+  .card{background:#161b22;border:1px solid #2a323d;border-radius:16px;padding:32px;width:360px;text-align:center}
+  h1{font-size:20px;margin:0 0 4px} p.sub{color:#93a1b0;margin:0 0 20px;font-size:13px}
+  button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:14px 20px;cursor:pointer;width:100%}
+  #call{background:#3fb950;color:#04121f} #hang{background:#f85149;color:#fff;display:none}
+  #status{margin-top:16px;color:#93a1b0;font-size:13px;min-height:20px}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#93a1b0;margin-right:6px}
+  .live .dot{background:#3fb950;box-shadow:0 0 0 3px rgba(63,185,80,.2)}
+</style></head><body>
+<div class="card">
+  <h1>Talk to Shubh</h1>
+  <p class="sub">Bright Office Products &middot; live support</p>
+  <button id="call">Call Shubh</button>
+  <button id="hang">Hang up</button>
+  <div id="status"><span class="dot"></span>Not connected</div>
+</div>
+<script>
+const TOKEN="__TOKEN__";
+let ws,micCtx,playCtx,proc,stream,sources=[],playHead=0,speaking=false;
+const $=id=>document.getElementById(id), status=t=>$("status").innerHTML='<span class="dot"></span>'+t;
+function b64FromBytes(bytes){let s="";for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
+function bytesFromB64(b){const bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u;}
+function playPCM(i16){
+  const f=new Float32Array(i16.length);for(let i=0;i<i16.length;i++)f[i]=i16[i]/32768;
+  const buf=playCtx.createBuffer(1,f.length,24000);buf.getChannelData(0).set(f);
+  const src=playCtx.createBufferSource();src.buffer=buf;src.connect(playCtx.destination);
+  const t=Math.max(playCtx.currentTime,playHead);src.start(t);playHead=t+buf.duration;sources.push(src);
+}
+function clearAudio(){sources.forEach(s=>{try{s.stop()}catch(e){}});sources=[];playHead=0;}
+async function call(){
+  $("call").style.display="none";$("hang").style.display="block";$("call").parentElement.classList.add("live");
+  status("Connecting…");
+  playCtx=new AudioContext({sampleRate:24000});await playCtx.resume();
+  micCtx=new AudioContext({sampleRate:16000});
+  stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+  const cid="web-"+Math.random().toString(36).slice(2,8);
+  ws=new WebSocket(`ws://${location.host}/vobiz/media?token=${TOKEN}&tenant_id=bop&call_id=${cid}&device_family=bentsai&client=bop`);
+  ws.onopen=()=>{
+    status("Connected — say hello");
+    ws.send(JSON.stringify({event:"start",streamId:"web",start:{mediaFormat:{encoding:"audio/x-l16",sampleRate:16000}}}));
+    const srcNode=micCtx.createMediaStreamSource(stream);
+    proc=micCtx.createScriptProcessor(2048,1,1);
+    srcNode.connect(proc);proc.connect(micCtx.destination);
+    proc.onaudioprocess=e=>{
+      if(!ws||ws.readyState!==1)return;
+      const f=e.inputBuffer.getChannelData(0),i16=new Int16Array(f.length);
+      for(let i=0;i<f.length;i++){let v=f[i]*32768;i16[i]=v<-32768?-32768:v>32767?32767:v;}
+      ws.send(JSON.stringify({event:"media",streamId:"web",media:{payload:b64FromBytes(new Uint8Array(i16.buffer))}}));
+    };
+  };
+  ws.onmessage=ev=>{
+    const m=JSON.parse(ev.data);
+    if(m.event==="playAudio"){const u=bytesFromB64(m.media.payload);playPCM(new Int16Array(u.buffer));status("Shubh is speaking…");}
+    else if(m.event==="clearAudio"){clearAudio();}
+  };
+  ws.onclose=()=>hang();
+  ws.onerror=()=>status("Connection error");
+}
+function hang(){
+  try{proc&&proc.disconnect()}catch(e){} try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}
+  try{ws&&ws.close()}catch(e){} clearAudio();
+  $("hang").style.display="none";$("call").style.display="block";$("call").parentElement.classList.remove("live");
+  status("Call ended");
+}
+$("call").onclick=call;$("hang").onclick=hang;
+</script></body></html>"""
+
+
 def create_app():
     try:
         from fastapi import FastAPI, HTTPException, Request, WebSocket
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError('install "pipecat-ai[sarvam,silero,local-smart-turn,websocket]==1.7.0"') from exc
     app = FastAPI(title="On-Call Voice Agent", docs_url=None, redoc_url=None)
+
+    @app.get("/")
+    async def index():
+        from fastapi.responses import HTMLResponse
+        return HTMLResponse(_LIVE_HTML.replace("__TOKEN__", os.environ.get("VOBIZ_WEBHOOK_SECRET", "")))
 
     @app.get("/health")
     async def health():

@@ -99,7 +99,10 @@ class OpenAICompatibleReasoner:
         payload = json.dumps({
             "model": self.config.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "stream": True, "temperature": 0.25, "max_tokens": max(32, min(max_tokens, 500)),
+            "stream": True,
+            # A little warmth beats a flat monotone script; tune per client. 0 = robotic.
+            "temperature": float(os.environ.get("ONCALL_LLM_TEMPERATURE", "0.45")),
+            "max_tokens": max(32, min(max_tokens, 500)),
         }).encode()
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
         if self.config.api_key:
