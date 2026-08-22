@@ -201,7 +201,12 @@ def build_task(websocket: Any, session: CallSession):
                 await self.push_frame(TextFrame(DEFAULT_PERSONA.thinking_filler(self._turn_count) + " "))
                 session.metrics["fillers"] = session.metrics.get("fillers", 0.0) + 1
             system, user = oncall_engineer.streaming_prompt(prepared)
-            aggregator, full = ClauseAggregator(min_chars=18, max_chars=130), []
+            # Bigger clauses = fewer separate TTS synths = smoother, more even prosody (each join
+            # between streamed clauses is a small seam). Tunable: raise for smoothness, lower for
+            # snappier first-audio. min ~a full short phrase, not a fragment.
+            aggregator, full = ClauseAggregator(
+                min_chars=int(os.environ.get("ONCALL_CLAUSE_MIN", "45")),
+                max_chars=int(os.environ.get("ONCALL_CLAUSE_MAX", "220"))), []
             first_token = False
             try:
                 async for delta in reasoner.stream(system, user, max_tokens=180):
@@ -276,12 +281,16 @@ def build_task(websocket: Any, session: CallSession):
         # audio is ever produced. Reproduced directly against wss://api.sarvam.ai/text-to-speech/ws:
         # every other field is accepted; min_buffer_size alone triggers the reject.
         settings=p["SarvamTTSService"].Settings(
-            # Shubh is male -> a male speaker. "anushka" (female) was the mismatch that made the
-            # voice sound wrong. abhilash = bulbul:v2 male; for a newer/more natural voice set
-            # SARVAM_TTS_MODEL=bulbul:v3 and SARVAM_TTS_VOICE to a v3 male (aditya/dev/rohan/amit).
-            model=os.environ.get("SARVAM_TTS_MODEL", "bulbul:v2"),
-            voice=os.environ.get("SARVAM_TTS_VOICE", "abhilash"),
-            language=p["Language"].EN_IN, max_chunk_length=140, pace=1.03))
+            # Shubh is male -> a male speaker. bulbul:v3 aditya is the natural default; env swaps
+            # it (v3 males: aditya/dev/rohan/amit; v2 males: abhilash/hitesh/karun).
+            # pace + preprocessing are tunable: SARVAM_TTS_PACE (0.9 = calmer), and
+            # SARVAM_TTS_PREPROCESS=1 turns on Sarvam's text normalization (smoother numbers).
+            # max_chunk_length is large so a phrase is synthesized whole -> smoother prosody.
+            model=os.environ.get("SARVAM_TTS_MODEL", "bulbul:v3"),
+            voice=os.environ.get("SARVAM_TTS_VOICE", "aditya"),
+            language=p["Language"].EN_IN, max_chunk_length=250,
+            pace=float(os.environ.get("SARVAM_TTS_PACE", "1.0")),
+            enable_preprocessing=os.environ.get("SARVAM_TTS_PREPROCESS", "0") == "1"))
     context = p["LLMContext"](messages=[])
     aggregators = p["LLMContextAggregatorPair"](context, user_params=user_params)
     pipeline = p["Pipeline"]([transport.input(),
