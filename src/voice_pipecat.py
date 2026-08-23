@@ -201,12 +201,7 @@ def build_task(websocket: Any, session: CallSession):
                 await self.push_frame(TextFrame(DEFAULT_PERSONA.thinking_filler(self._turn_count) + " "))
                 session.metrics["fillers"] = session.metrics.get("fillers", 0.0) + 1
             system, user = oncall_engineer.streaming_prompt(prepared)
-            # Bigger clauses = fewer separate TTS synths = smoother, more even prosody (each join
-            # between streamed clauses is a small seam). Tunable: raise for smoothness, lower for
-            # snappier first-audio. min ~a full short phrase, not a fragment.
-            aggregator, full = ClauseAggregator(
-                min_chars=int(os.environ.get("ONCALL_CLAUSE_MIN", "45")),
-                max_chars=int(os.environ.get("ONCALL_CLAUSE_MAX", "220"))), []
+            full = []
             first_token = False
             try:
                 async for delta in reasoner.stream(system, user, max_tokens=180):
@@ -220,20 +215,11 @@ def build_task(websocket: Any, session: CallSession):
                                provider=reasoner.active_config.provider,
                                model=reasoner.active_config.model)
                     full.append(delta)
-                    for clause in aggregator.feed(delta):
-                        # Strip any [[ACTION:...]] tag BEFORE speaking — the caller never hears it.
-                        clean, _ = extract_actions(clause)
-                        spoken = normalize_for_speech(clean)
-                        if spoken and session.is_current(generation):
-                            await self.push_frame(TextFrame(spoken + " "))
-                for clause in aggregator.flush():
-                    clean, _ = extract_actions(clause)
-                    spoken = normalize_for_speech(clean)
-                    if spoken and session.is_current(generation):
-                        await self.push_frame(TextFrame(spoken + " "))
-                # The model asks for writes with tags in the full reply; execute them now that the
-                # caller has confirmed (the tag's presence is that yes). The toolkit validates and
-                # approval-gates each; a bad/unknown tag is logged and skipped, never spoken.
+                # Speak the WHOLE reply as one piece — a short phone reply synthesized in one go
+                # has natural, even modulation (like the approved voice sample). Clause-by-clause
+                # streaming gave each fragment its own flat prosody: choppy, robotic, "read-aloud".
+                # The immediate filler above already covers the ~1s the model takes, so latency is
+                # fine. The [[ACTION:...]] tags are stripped before speaking and run after.
                 spoken_text, requested = extract_actions("".join(full))
                 for act in requested:
                     try:
@@ -243,6 +229,8 @@ def build_task(websocket: Any, session: CallSession):
                                error_type=type(exc).__name__)
                 provider = reasoner.active_config.provider if reasoner.active_config else config.provider
                 reply, mode = normalize_for_speech(spoken_text) or fallback, f"model:{provider}"
+                if reply and session.is_current(generation):
+                    await self.push_frame(TextFrame(reply))
             except ReasonerError:
                 if full:
                     provider = reasoner.active_config.provider if reasoner.active_config else config.provider
@@ -276,6 +264,11 @@ def build_task(websocket: Any, session: CallSession):
     stt = p["SarvamSTTService"](api_key=sarvam_key, sample_rate=16000, mode="codemix",
         settings=p["SarvamSTTService"].Settings(model="saaras:v3", language=None))
     tts = p["SarvamTTSService"](api_key=sarvam_key, sample_rate=24000,
+        # aggregate_sentences=False -> TOKEN mode: text goes to Sarvam's streaming WS continuously
+        # instead of one synth PER SENTENCE. Per-sentence synth is what made replies choppy and
+        # "read-aloud" (each sentence got its own flat prosody); continuous synth carries natural
+        # modulation across the whole reply, like the approved voice sample.
+        aggregate_sentences=False,
         # NB: do NOT set min_buffer_size — Sarvam's TTS WebSocket rejects it in the config
         # ("Input parameters has to be a valid...") and closes the socket immediately, so no
         # audio is ever produced. Reproduced directly against wss://api.sarvam.ai/text-to-speech/ws:
@@ -433,6 +426,11 @@ def create_app():
             from pipecat.frames.frames import TextFrame
             greeting = DEFAULT_PERSONA.opening_greeting(hour=time.localtime().tm_hour)
             await task.queue_frames([TextFrame(greeting + " ")])
+            # Record the greeting as the agent's opening turn so the model sees it already greeted
+            # and does NOT greet a second time on the caller's first message.
+            await asyncio.to_thread(oncall_engineer._log_turn, DB, session.tenant_id,
+                                    session.call_id, "", "system", "", {"found": False, "results": []},
+                                    greeting, "greeting")
             _event("greeting", session, hour=time.localtime().tm_hour)
             await runner.run(task)
         except Exception as exc:
