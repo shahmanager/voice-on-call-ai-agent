@@ -19,7 +19,7 @@ import agent_toolkit
 import oncall_engineer
 from oncall_persona import DEFAULT_PERSONA
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
-from reasoner import (ClauseAggregator, FallbackReasoner, ReasonerConfig, ReasonerError,
+from reasoner import (FallbackReasoner, ReasonerConfig, ReasonerError,
                       configured_reasoners_from_env, extract_actions, normalize_for_speech)
 from vobiz_serializer import VobizFrameSerializer, VobizProtocol
 
@@ -114,6 +114,7 @@ def _voice_imports() -> dict[str, Any]:
     from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
     from pipecat.services.sarvam.stt import SarvamSTTService
     from pipecat.services.sarvam.tts import SarvamTTSService
+    from pipecat.services.tts_service import TextAggregationMode
     from pipecat.transcriptions.language import Language
     from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams, FastAPIWebsocketTransport
     from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
@@ -234,10 +235,14 @@ def build_task(websocket: Any, session: CallSession):
             except ReasonerError:
                 if full:
                     provider = reasoner.active_config.provider if reasoner.active_config else config.provider
-                    reply, mode = normalize_for_speech("".join(full)), f"partial:{provider}"
+                    partial, _ = extract_actions("".join(full))   # strip any tag before speaking
+                    reply, mode = normalize_for_speech(partial), f"partial:{provider}"
                 else:
                     reply, mode = fallback, "deterministic_fallback"
-                    await self.push_frame(TextFrame(reply + " "))
+                # Speak whatever we have. Nothing was pushed during streaming (whole-reply synth),
+                # so without this a mid-reply reasoner failure would leave the caller in dead air.
+                if reply and session.is_current(generation):
+                    await self.push_frame(TextFrame(reply))
                 _event("reasoner_error", session, provider=(
                     reasoner.active_config.provider if reasoner.active_config else config.provider))
             if session.is_current(generation):
@@ -264,11 +269,11 @@ def build_task(websocket: Any, session: CallSession):
     stt = p["SarvamSTTService"](api_key=sarvam_key, sample_rate=16000, mode="codemix",
         settings=p["SarvamSTTService"].Settings(model="saaras:v3", language=None))
     tts = p["SarvamTTSService"](api_key=sarvam_key, sample_rate=24000,
-        # aggregate_sentences=False -> TOKEN mode: text goes to Sarvam's streaming WS continuously
-        # instead of one synth PER SENTENCE. Per-sentence synth is what made replies choppy and
-        # "read-aloud" (each sentence got its own flat prosody); continuous synth carries natural
-        # modulation across the whole reply, like the approved voice sample.
-        aggregate_sentences=False,
+        # TOKEN mode: text goes to Sarvam's streaming WS continuously instead of one synth PER
+        # SENTENCE. Per-sentence synth is what made replies choppy and "read-aloud" (each sentence
+        # got its own flat prosody); continuous synth carries natural modulation across the whole
+        # reply, like the approved voice sample. (aggregate_sentences=False is the deprecated alias.)
+        text_aggregation_mode=p["TextAggregationMode"].TOKEN,
         # NB: do NOT set min_buffer_size — Sarvam's TTS WebSocket rejects it in the config
         # ("Input parameters has to be a valid...") and closes the socket immediately, so no
         # audio is ever produced. Reproduced directly against wss://api.sarvam.ai/text-to-speech/ws:
@@ -322,7 +327,7 @@ _LIVE_HTML = r"""<!doctype html><html><head><meta charset="utf-8"><title>Talk to
 </div>
 <script>
 const TOKEN="__TOKEN__";
-let ws,micCtx,playCtx,proc,stream,sources=[],playHead=0,speaking=false;
+let ws,micCtx,playCtx,proc,stream,inRate=16000,sources=[],playHead=0;
 const $=id=>document.getElementById(id), status=t=>$("status").innerHTML='<span class="dot"></span>'+t;
 function b64FromBytes(bytes){let s="";for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
 function bytesFromB64(b){const bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u;}
@@ -337,7 +342,7 @@ async function call(){
   $("call").style.display="none";$("hang").style.display="block";$("call").parentElement.classList.add("live");
   status("Connecting…");
   playCtx=new AudioContext({sampleRate:24000});await playCtx.resume();
-  micCtx=new AudioContext({sampleRate:16000});
+  micCtx=new AudioContext();inRate=micCtx.sampleRate;  // native rate; iOS Safari ignores a requested 16000, so downsample ourselves
   stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
   const cid="web-"+Math.random().toString(36).slice(2,8);
   // wss when the page is HTTPS (e.g. via ngrok on a phone) -- a browser blocks ws:// on https.
@@ -351,11 +356,13 @@ async function call(){
     srcNode.connect(proc);proc.connect(micCtx.destination);
     proc.onaudioprocess=e=>{
       if(!ws||ws.readyState!==1)return;
-      const f=e.inputBuffer.getChannelData(0),i16=new Int16Array(f.length);
-      let sum=0;
-      for(let i=0;i<f.length;i++){let v=f[i]*32768;i16[i]=v<-32768?-32768:v>32767?32767:v;sum+=f[i]*f[i];}
-      const level=Math.min(100,Math.round(Math.sqrt(sum/f.length)*300));  // mic RMS -> bar
-      $("mic").style.width=level+"%";
+      const f=e.inputBuffer.getChannelData(0);
+      let sum=0;for(let i=0;i<f.length;i++)sum+=f[i]*f[i];
+      $("mic").style.width=Math.min(100,Math.round(Math.sqrt(sum/f.length)*300))+"%";  // mic RMS -> bar
+      // Downsample the mic's native rate to the 16000 Hz the pipeline expects (STT gets garbage
+      // otherwise on browsers that ignore the requested AudioContext rate).
+      const ratio=inRate/16000,outLen=Math.max(1,Math.floor(f.length/ratio)),i16=new Int16Array(outLen);
+      for(let j=0;j<outLen;j++){let v=f[Math.floor(j*ratio)]*32768;i16[j]=v<-32768?-32768:v>32767?32767:v;}
       ws.send(JSON.stringify({event:"media",streamId:"web",media:{payload:b64FromBytes(new Uint8Array(i16.buffer))}}));
     };
   };
@@ -428,9 +435,8 @@ def create_app():
             await task.queue_frames([TextFrame(greeting + " ")])
             # Record the greeting as the agent's opening turn so the model sees it already greeted
             # and does NOT greet a second time on the caller's first message.
-            await asyncio.to_thread(oncall_engineer._log_turn, DB, session.tenant_id,
-                                    session.call_id, "", "system", "", {"found": False, "results": []},
-                                    greeting, "greeting")
+            await asyncio.to_thread(oncall_engineer.log_opening_line, DB,
+                                    tenant_id=session.tenant_id, call_id=session.call_id, text=greeting)
             _event("greeting", session, hour=time.localtime().tm_hour)
             await runner.run(task)
         except Exception as exc:

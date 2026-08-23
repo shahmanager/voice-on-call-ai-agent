@@ -824,6 +824,17 @@ def _compose_reply(db_path: Path, payload: dict, retrieval: dict, tenant_id: str
     return text, result.get("mode", "deterministic"), found
 
 
+def log_opening_line(db_path: Path, *, tenant_id: str, call_id: str, text: str) -> None:
+    """Record the agent's proactive greeting as its opening turn.
+
+    Public seam for the voice transport: logging the greeting into call history is what stops the
+    model greeting a second time on the caller's first message. Keeps callers off the private
+    `_log_turn` (whose argument order may change).
+    """
+    _log_turn(db_path, tenant_id, call_id, "", "system", "",
+              {"found": False, "results": []}, text, "greeting")
+
+
 def _log_turn(db_path: Path, tenant_id: str, call_id: str, client: str, actor: str, utterance: str,
               retrieval: dict, reply: str, mode: str) -> None:
     top = (retrieval.get("results") or [{}])[0]
