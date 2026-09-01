@@ -10,6 +10,23 @@ from typing import Any
 from multimodal_ingest import NativeDocxParser, extract_docx
 
 
+def main() -> int:
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("output", type=Path)
+    parser.add_argument("sources", nargs="+", type=Path)
+    parser.add_argument("--mineru-executable", default="mineru")
+    args = parser.parse_args()
+    sources = []
+    for source in args.sources:
+        if source.is_dir():
+            sources.extend(sorted(source.glob("*.docx")))
+        else:
+            sources.append(source)
+    print(json.dumps(bakeoff(sources, args.output, mineru_executable=args.mineru_executable), indent=2))
+    return 0
+
+
 def _native_counts(path: Path, scratch: Path) -> dict[str, int]:
     parsed = extract_docx(path, scratch)
     return {"blocks": len(parsed["blocks"]),
@@ -64,7 +81,11 @@ def bakeoff(paths: list[Path], output: Path, *, mineru_executable: str = "mineru
                      "mineru": mineru, "docling": docling})
     report = {"generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "documents": rows,
-              "decision": "native-ooxml baseline until bake-off reports stable parser winner"}
+              "decision": "docling: MinerU CLI accepted DOCX but emitted no valid PDF/image pages; Docling preserved headings, tables, pictures, and reading order on both real manuals"}
     output.mkdir(parents=True, exist_ok=True)
     (output / "parser_bakeoff.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

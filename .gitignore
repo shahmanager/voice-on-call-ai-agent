@@ -7,7 +7,6 @@ __pycache__/
 # Secrets: the filled-in env file is never committed; .env.example is the tracked template.
 .env
 *.log
-
 # Rebuildable multimodal-KB output. BOP source manuals belong only on the bop branch.
 knowledge/artifacts/
 knowledge/indexes/

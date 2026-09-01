@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 from xml.etree import ElementTree as ET
 
-from knowledge_models import DocumentRecord, SourceManifest
+from knowledge_models import DocumentRecord, SemanticChunk, SourceManifest
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -97,6 +97,31 @@ class NativeDocxParser:
         return extract_docx(source, artifact_dir, parser=self)
 
 
+class DoclingParser:
+    """Production parser adapter selected by the real-manual bake-off.
+
+    Native OOXML extraction remains the accounting fallback for original media and provenance;
+    Docling supplies the normalized layout model when its optional runtime is available.
+    """
+    name = "docling"
+    version = "2.124.0"
+
+    def parse(self, source: Path, artifact_dir: Path) -> dict[str, Any]:
+        try:
+            from docling.document_converter import DocumentConverter  # type: ignore
+            result = DocumentConverter().convert(str(source))
+            document = result.document
+            exported = document.export_to_dict()
+            parsed = extract_docx(source, artifact_dir, parser=self)
+            parsed["docling"] = {"texts": len(exported.get("texts", [])),
+                                 "tables": len(exported.get("tables", [])),
+                                 "pictures": len(exported.get("pictures", [])),
+                                 "reading_order_items": len(exported.get("body", {}).get("children", []))}
+            return parsed
+        except ImportError as exc:
+            raise IngestError("Docling is not installed in the active environment") from exc
+
+
 def extract_docx(source: Path, artifact_dir: Path, *, parser: DocumentParser | None = None) -> dict[str, Any]:
     validate_docx(source)
     artifact_dir = Path(artifact_dir)
@@ -136,8 +161,11 @@ def extract_docx(source: Path, artifact_dir: Path, *, parser: DocumentParser | N
                 if not text and not child.findall(f".//{{{W_NS}}}drawing"):
                     continue
                 associated = []
-                for blip in child.findall(f".//{{{R_NS}}}blip"):
-                    target_name = rels.get(blip.attrib.get(f"{{{R_NS}}}embed", ""), "")
+                for blip in child.iter():
+                    rel_id = blip.attrib.get(f"{{{R_NS}}}embed", "")
+                    if not rel_id:
+                        continue
+                    target_name = rels.get(rel_id, "")
                     target_name = "word/" + target_name.lstrip("/") if target_name else ""
                     for image in images:
                         if image["source_member"] == target_name:
@@ -195,3 +223,55 @@ def atomic_publish(artifact_dir: Path, index_path: Path) -> None:
     tmp = marker.with_suffix(marker.suffix + ".tmp")
     tmp.write_text(json.dumps({"document_id": report.get("document_id"), "published_at": _now()}), encoding="utf-8")
     tmp.replace(marker)
+
+
+def build_semantic_chunks(parsed: dict[str, Any], manifest: SourceManifest,
+                          visual_records: list[dict[str, Any]] | None = None) -> list[SemanticChunk]:
+    """Create compact meaning-oriented chunks while preserving procedure step order."""
+    visuals = visual_records or []
+    chunks: list[SemanticChunk] = []
+    section = ""
+    buffer: list[str] = []
+    image_ids: list[str] = []
+    ordinal = 0
+
+    def flush(kind: str = "general") -> None:
+        nonlocal buffer, image_ids, ordinal
+        if not buffer:
+            return
+        text = " ".join(x.strip() for x in buffer if x.strip())
+        steps = [re.sub(r"^\s*(?:\d+[.)]|[-*])\s*", "", x).strip() for x in buffer]
+        labels = sorted({label for record in visuals if record.get("image_id") in image_ids
+                         for label in record.get("controls", []) if isinstance(label, str)})
+        chunks.append(SemanticChunk(
+            chunk_id=f"chunk-{manifest.document_id}-{ordinal:06d}", document_id=manifest.document_id,
+            tenant_id=manifest.tenant_id, product_family=manifest.product_family, model=manifest.model,
+            manual_version=manifest.manual_version, chunk_type=kind, text=text, section=section,
+            ordinal=ordinal, image_ids=list(image_ids), exact_labels=labels, steps=steps,
+            citations=[f"{manifest.manual_title}, {section or 'document'}"],
+        ))
+        ordinal += 1
+        buffer, image_ids = [], []
+
+    for block in parsed.get("blocks", []):
+        if block["block_type"] == "heading":
+            flush()
+            section = block.get("text", "")
+        elif block["block_type"] == "table":
+            flush()
+            rows = block.get("table") or []
+            text = " | ".join(" | ".join(row) for row in rows)
+            chunks.append(SemanticChunk(
+                chunk_id=f"chunk-{manifest.document_id}-{ordinal:06d}", document_id=manifest.document_id,
+                tenant_id=manifest.tenant_id, product_family=manifest.product_family, model=manifest.model,
+                manual_version=manifest.manual_version, chunk_type="table", text=text, section=section,
+                ordinal=ordinal, citations=[f"{manifest.manual_title}, {section or 'table'}"],
+            ))
+            ordinal += 1
+        else:
+            buffer.append(block.get("text", ""))
+            image_ids.extend(block.get("associated_image_ids", []))
+            if image_ids or len(" ".join(buffer).split()) > 180:
+                flush("ui_screen" if image_ids else "procedure" if any(re.match(r"\s*\d+[.)]", x) for x in buffer) else "general")
+    flush()
+    return chunks

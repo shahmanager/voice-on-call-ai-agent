@@ -14,6 +14,8 @@ from multimodal_ingest import (
     extract_docx,
 )
 from visual_enrichment import OcrBox, EnrichmentError, build_visual_record, validate_visual_payload
+from knowledge_models import SemanticChunk
+from knowledge_retrieval import evidence_packet, index_chunks, search_chunks
 
 
 class MultimodalModelTests(TestCase):
@@ -83,3 +85,19 @@ class VisualEnrichmentTests(TestCase):
     def test_unknown_vision_fields_are_rejected(self):
         with self.assertRaises(EnrichmentError):
             validate_visual_payload({"caption": "free form", "confidence": 1}, ocr_boxes=[], nearby_text=[])
+
+
+class RetrievalTests(TestCase):
+    def test_exact_label_is_scoped_and_returned_as_compact_packet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "knowledge.sqlite3"
+            chunks = [SemanticChunk("c1", "d1", "tenant-a", "w108", "W108", "1.7",
+                                    "procedure", "Press Change Start Page on the right side.",
+                                    section="Print Interface", steps=["Press Change Start Page"],
+                                    exact_labels=["Change Start Page"], citations=["W108, p.4"])]
+            index_chunks(db, chunks, manifest={"document_id": "d1"})
+            self.assertEqual(len(search_chunks(db, "Change Start Page", tenant_id="tenant-a", product_family="w108")), 1)
+            self.assertEqual(search_chunks(db, "Change Start Page", tenant_id="tenant-b"), [])
+            packet = evidence_packet(search_chunks(db, "Change Start Page", tenant_id="tenant-a"))
+            self.assertEqual(packet["ordered_steps"], ["Press Change Start Page"])
+            self.assertLessEqual(len(json.dumps(packet)), 5000)
