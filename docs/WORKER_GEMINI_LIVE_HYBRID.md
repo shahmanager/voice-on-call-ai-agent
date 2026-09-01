@@ -3,10 +3,11 @@
 ## Mission
 
 Implement `docs/PRD_GEMINI_LIVE_HYBRID.md` incrementally. Deliver first real Vobiz → Gemini Live →
-Vobiz call, then grounded tools, context cost controls, and optional Qwen diagnosis. Preserve all
-working cascade behaviour and existing uncommitted changes.
+Vobiz call, then grounded tools, context cost controls, and optional OpenRouter-compatible task
+delegation. Preserve all working cascade behaviour and existing uncommitted changes.
 
-Do not redesign the repository. Do not train models. Do not add providers beyond Gemini.
+Do not redesign the repository. Do not train models. Do not add realtime voice providers beyond
+Gemini; existing OpenAI-compatible text providers remain permitted for hidden tasks.
 
 ## Required reading before edits
 
@@ -78,7 +79,8 @@ GEMINI_OUTPUT_TRANSCRIPTION=1
 ONCALL_TEXT_CHECKPOINTS=0
 ONCALL_CHECKPOINT_TURNS=8
 ONCALL_CHECKPOINT_ESTIMATED_TOKENS=18000
-ONCALL_DIAGNOSIS_PROVIDER=existing
+ONCALL_TASK_REASONER_PROVIDER=openrouter
+ONCALL_TASK_REASONER_MODEL=
 ```
 
 Rules:
@@ -228,21 +230,24 @@ fresh session. Native resumption remains for connection rollover.
 Tests must prove pending actions, confirmations, completed checks and exact identifiers survive;
 old audio context does not.
 
-## Step 8 — Qwen diagnostic tool
+## Step 8 — OpenRouter-compatible diagnostic task
 
-Do not add Qwen to ordinary conversation or basic tool selection.
+Do not add another text model to ordinary conversation or basic tool selection. Reuse
+`src/reasoner.py`; select provider/model through configuration.
 
 Implement diagnostic backend using existing `reasoner.py` provider contract:
 
 1. Retrieve KB evidence first.
 2. If no evidence, return clarification/escalation without model call.
-3. Send Qwen: problem, structured observations, completed checks, and compact evidence.
+3. Send configured reasoner: problem, structured observations, completed checks, and compact
+   evidence.
 4. Require structured result: assessment, one next step, confidence, evidence IDs, escalate.
 5. Validate evidence IDs and reject claims not supported by retrieved passages.
 6. Return short `speakable_summary` to Gemini.
 
-Start shadow-only. Store comparison, latency and estimated cost. Enable caller-facing Qwen only if
-evaluation proves value. Qwen3-8B is target; hosted OpenAI-compatible endpoint acceptable first.
+Start shadow-only. Store comparison, latency and estimated cost. Enable caller-facing delegation
+only if evaluation proves value. OpenRouter is pilot default; provider/model must remain
+OpenAI-compatible and configurable. Do not hardcode one model slug.
 
 ## Step 9 — prompts
 
@@ -291,7 +296,7 @@ Emit structured events keyed by hashed/opaque tenant and call IDs:
 - Gemini setup/first input/first audio/turn complete/interrupted/error/GoAway.
 - Tool requested/validated/confirmation/executed/receipt.
 - Context compressed/checkpoint started/swapped/failed.
-- Qwen diagnosis started/completed/rejected.
+- Delegated diagnosis started/completed/rejected, including provider/model.
 - Usage and calculated INR cost by provider/category.
 
 Never log raw audio. Redact phone, order, ticket and customer identifiers.
@@ -328,6 +333,5 @@ Work complete only when:
 6. No duplicate action under retry/reconnect test.
 7. Native compression/resumption work.
 8. Text checkpoint A/B produces measured result; it may remain disabled if it does not win.
-9. Qwen remains shadow or is enabled based on evidence, not assumption.
+9. Delegated task reasoner remains shadow or is enabled based on evidence, not assumption.
 10. Three-call isolation and cost telemetry pass.
-

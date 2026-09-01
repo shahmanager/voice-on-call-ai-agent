@@ -10,6 +10,10 @@ language the caller actually uses.
 It is **not a voice search box.** It is a persona-driven, grounded, tool-using conversational
 agent with hard safety guardrails.
 
+The Gemini 3.1 Live S2S branch handoff starts at
+[`docs/S2S_FRIEND_HANDOFF.md`](docs/S2S_FRIEND_HANDOFF.md). It explains what to reuse, what to add,
+latency expectations, hybrid text memory, OpenRouter-compatible task delegation, and KB timing.
+
 ---
 
 ## This is the live home of the voice agent — read this first

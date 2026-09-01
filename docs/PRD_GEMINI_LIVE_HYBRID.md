@@ -25,8 +25,8 @@ approvals, and traces. Gemini is a replaceable realtime conversation provider.
    callbacks.
 4. **Audio is ephemeral; state is text.** Active acoustic context may remain inside the current
    Gemini session. Durable memory is structured text and tool receipts.
-5. **One live intelligence path.** Qwen appears only behind a coarse diagnostic tool. No realtime
-   model council or router.
+5. **One live intelligence path.** A configured OpenRouter-compatible text reasoner appears only
+   behind coarse background tasks such as diagnosis or summarization. No realtime model council.
 6. **Measure before replacing.** Existing cascade remains available until S2S wins quality, cost,
    and reliability gates.
 
@@ -88,7 +88,7 @@ GeminiLiveLLMService
             ▼
 GroundedToolDispatcher
    ├── search_printer_knowledge  ── SQLite FTS5
-   ├── diagnose_printer          ── KB + Qwen/text reasoner
+   ├── diagnose_printer          ── KB + OpenRouter-compatible reasoner
    ├── get_order_status          ── DB/service
    ├── create_service_ticket     ── approval + idempotency + audit
    └── schedule_callback         ── approval + idempotency + audit
@@ -110,7 +110,8 @@ CallSession + ContextCheckpoint
 - `src/agent_toolkit.py`: validated client-configurable action path.
 - `src/oncall_persona.py`: identity and behavioural policy.
 - `src/voice_pipecat.py`: application, WebSocket lifecycle, hangup authority and observability seam.
-- `src/reasoner.py`: OpenAI-compatible text reasoner for optional Qwen diagnosis.
+- `src/reasoner.py`: existing OpenAI-compatible boundary reused for delegated diagnostic and
+  summarization tasks; OpenRouter remains pilot default.
 
 ### New components
 
@@ -176,7 +177,8 @@ Side effect: none.
 ### `diagnose_printer`
 
 Input: problem, device model, observations, completed checks.  
-Implementation: retrieve evidence first, then optional Qwen/text reasoner over only that evidence.  
+Implementation: retrieve evidence first, then optional OpenRouter-compatible reasoner over only
+that evidence.  
 Output: assessment, one next safe step, confidence, citations, escalation flag.  
 Side effect: none.  
 Rule: unsupported conclusion forbidden; empty retrieval means clarify/escalate.
@@ -307,7 +309,8 @@ Use current persona as source. Do not maintain two divergent persona documents i
 
 ### Cost
 
-- Record actual Gemini input audio, output audio, text/transcription, cached/context and Qwen usage.
+- Record actual Gemini input audio, output audio, text/transcription, cached/context and delegated
+  reasoner usage.
 - AI-stack target ≤INR 1.35/min p95; telephony recorded separately.
 - Text checkpoint feature ships only from measured savings, not projected pricing.
 
@@ -349,12 +352,12 @@ Exit: one real troubleshooting call, one order lookup, one confirmed ticket; no 
 
 Exit: measured cost curve and continuity result for 5-, 10-, 20-, 40-minute calls.
 
-### Milestone 4 — Qwen diagnostic backend
+### Milestone 4 — OpenRouter-compatible task reasoner
 
-- Wrap existing reasoner as `diagnose_printer` backend.
+- Wrap existing reasoner as `diagnose_printer` backend; keep model configurable.
 - Retrieve first; send compact evidence only.
-- Run Qwen in shadow against Gemini before enabling caller-facing output.
-- Prefer Qwen only when it wins accuracy or cost after added latency.
+- Run delegated output in shadow against direct Gemini before enabling caller-facing output.
+- Delegate only when selected model wins accuracy or cost after added latency.
 
 Exit: release set passes and p95 added diagnosis latency remains acceptable with acknowledgement.
 
@@ -390,7 +393,7 @@ drop-in behavioural parity across S2S vendors.
 - No schema migration may make cascade unreadable.
 - New tables/columns must be additive.
 - A failed checkpoint continues current Gemini session.
-- A failed Qwen diagnosis returns grounded clarification/escalation, not a second model chain.
+- A failed delegated diagnosis returns grounded clarification/escalation, not another model chain.
 
 ## 14. Source references
 
@@ -398,4 +401,3 @@ drop-in behavioural parity across S2S vendors.
 - [Gemini Live best practices](https://ai.google.dev/gemini-api/docs/live-api/best-practices)
 - [Gemini Live WebSocket API](https://ai.google.dev/api/live)
 - [Pipecat Gemini Live service](https://docs.pipecat.ai/api-reference/server/services/s2s/gemini-live)
-
