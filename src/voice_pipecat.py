@@ -130,8 +130,62 @@ def _voice_imports() -> dict[str, Any]:
     return locals()
 
 
+def build_gemini_live_task(websocket: Any, session: CallSession):
+    """Assemble the Gemini Live S2S pipeline: Vobiz audio <-> one Gemini Live model.
+
+    STATUS: assembles against pipecat's GeminiLiveLLMService; the live audio call is what the human
+    tests (needs pipecat-ai[google], GOOGLE_API_KEY, a real DID). The decidable logic — tool
+    allowlist, fail-closed grounding, danger override, checkpoint — is covered by
+    tests/test_gemini_live_core.py with a fake provider. Reuses the Vobiz serializer, session,
+    persona, and KB; adds no business-write tools (Phase 1 is read-only, handoff §7).
+    """
+    import gemini_live
+    from context_checkpoint import CallCheckpoint
+    from grounded_tools import GroundedToolDispatcher
+    p = _voice_imports()
+
+    config = gemini_live.GeminiLiveConfig.from_env()
+    instruction = gemini_live.build_system_instruction(device=session.device_model or session.device_family)
+    llm = gemini_live.build_live_service(config, instruction)
+
+    dispatcher = GroundedToolDispatcher(DB, tenant_id=session.tenant_id,
+                                        device_family=session.device_family)
+    checkpoint = CallCheckpoint(tenant_id=session.tenant_id, call_id=session.call_id)
+    controller = gemini_live.GeminiLiveController(session, dispatcher, checkpoint)
+
+    async def _tool(params):
+        # A model-proposed call runs through the same fail-closed dispatcher the tests exercise.
+        result = await controller.handle_function_call(params.function_name, params.arguments or {})
+        await params.result_callback(result)
+
+    for name in ("search_printer_knowledge", "diagnose_printer"):
+        llm.register_function(name, _tool)
+
+    serializer = VobizFrameSerializer(VobizProtocol(input_sample_rate=16000, output_sample_rate=24000))
+    vad = p["SileroVADAnalyzer"]()
+    transport = p["FastAPIWebsocketTransport"](websocket=websocket,
+        params=p["FastAPIWebsocketParams"](audio_in_enabled=True, audio_out_enabled=True,
+            audio_in_sample_rate=16000, audio_out_sample_rate=24000,
+            add_wav_header=False, vad_analyzer=vad, serializer=serializer,
+            session_timeout=3900, allowed_origins=[]))
+    context = p["LLMContext"](messages=[])
+    aggregators = p["LLMContextAggregatorPair"](context)
+    pipeline = p["Pipeline"]([transport.input(), aggregators.user(), llm,
+                              transport.output(), aggregators.assistant()])
+    task = p["PipelineTask"](pipeline, params=p["PipelineParams"](
+        enable_metrics=True, enable_usage_metrics=True,
+        audio_in_sample_rate=16000, audio_out_sample_rate=24000))
+    return task, p["PipelineRunner"]()
+
+
 def build_task(websocket: Any, session: CallSession):
-    """Assemble one fully isolated call pipeline against Pipecat 1.7.x."""
+    """Assemble one fully isolated call pipeline against Pipecat 1.7.x.
+
+    ONCALL_VOICE_MODE selects the voice engine: 'cascade' (default: Sarvam STT -> reasoner ->
+    Sarvam TTS, this function) or 'gemini_live' (one Gemini Live S2S model). The cascade stays the
+    tested default; the S2S path is opt-in and lazily built so it never affects cascade imports."""
+    if os.environ.get("ONCALL_VOICE_MODE", "cascade") == "gemini_live":
+        return build_gemini_live_task(websocket, session)
     p = _voice_imports()
     FrameProcessor, FrameDirection = p["FrameProcessor"], p["FrameDirection"]
     LLMContextFrame, InterruptionFrame = p["LLMContextFrame"], p["InterruptionFrame"]

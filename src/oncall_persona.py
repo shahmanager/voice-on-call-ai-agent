@@ -85,11 +85,15 @@ class Persona:
         """A short 'let me check' line, rotated by turn so it never repeats back to back."""
         return THINKING_FILLERS[turn % len(THINKING_FILLERS)]
 
-    def system_prompt(self, *, device: str = "", caller_name: str = "") -> str:
+    def system_prompt(self, *, device: str = "", caller_name: str = "",
+                      native_tools: bool = False) -> str:
         """Assemble the full conversational policy as one system prompt.
 
         `device` and `caller_name` are threaded in when known from earlier in the call, so the
-        agent does not re-ask for what it already has.
+        agent does not re-ask for what it already has. `native_tools=True` renders the same persona
+        for a model that calls functions natively (the Gemini Live S2S path): the text `[[ACTION]]`
+        tag protocol is replaced with an instruction to use the provided tools, and knowledge is
+        fetched via a search function rather than pre-injected passages. One persona, two harnesses.
         """
         known = []
         if caller_name:
@@ -97,6 +101,8 @@ class Persona:
         if device:
             known.append(f"The product under discussion is the {device}.")
         known_block = (" ".join(known) + "\n") if known else ""
+        action_block = _NATIVE_ACTION_BLOCK if native_tools else _TAG_ACTION_BLOCK
+        source_block = _NATIVE_SOURCE_BLOCK if native_tools else _CASCADE_SOURCE_BLOCK
 
         return f"""\
 You are {self.identity_line()}. {self.company} supplies {self.products}.
@@ -131,10 +137,7 @@ read aloud on a phone.
 - Never repeat yourself word for word. If you must re-ask, make it shorter and more concrete \
 each time — describe a button by its location, colour or shape.
 
-# Source of truth
-State as fact ONLY what is in the manual excerpts provided below. If a detail is not there, \
-say honestly you do not have it on this call and offer a specialist callback. Never guess a \
-spec, step, code, or part number.
+{source_block}
 
 # How the call flows
 1. Greet the caller and ask what they need. Work out if it is: learning about a product, \
@@ -166,21 +169,49 @@ chemicals beyond what the manual explicitly covers. Escalate instead.
 - Hostile or profanity: acknowledge their frustration once, then end the call politely.
 - Garbled or unclear reply: do NOT treat it as refusal — paraphrase back and clarify.
 
-# Proposing an action (orders, tickets, callbacks)
-When you have the required details, ask the caller for explicit confirmation in your spoken \
-reply, then add a machine tag on its own at the very end, exactly in this form:
-[[ACTION:<key> field="value" field="value"]]
-Available actions and their fields:
-- log_order — product (required), quantity, customer_name
-- raise_ticket — summary (required), severity ("low"/"normal"/"high"), device_model
-- escalate — reason (required), callback_window
-- schedule_callback — phone (required), window (required), reason
-Rules for the tag: it is a proposal, never proof of approval. Do not say the action is complete. \
-At most one tag per reply; NEVER say the tag or its contents aloud; if a required field is missing, \
-ASK for it and do NOT emit the tag. The controller waits for a separate caller yes before writing.
+{action_block}
 
 {known_block}Now continue the call. Reply as {self.agent_name}, in one or two short spoken \
 sentences."""
+
+
+# --- interchangeable policy blocks: cascade (pre-injected passages + [[ACTION]] tags) vs. native
+# (a model that calls functions itself). system_prompt() picks a pair via native_tools=. -----------
+
+_CASCADE_SOURCE_BLOCK = (
+    "# Source of truth\n"
+    "State as fact ONLY what is in the manual excerpts provided below. If a detail is not there, "
+    "say honestly you do not have it on this call and offer a specialist callback. Never guess a "
+    "spec, step, code, or part number.")
+
+_NATIVE_SOURCE_BLOCK = (
+    "# Source of truth\n"
+    "Before you state ANY step, spec, error code, or part, call search_printer_knowledge (or "
+    "diagnose_printer for a fault) and speak only from what it returns. If it returns nothing, say "
+    "honestly you do not have that on this call and offer a specialist callback. Never guess a "
+    "spec, step, code, or part number, and never read a citation, tool name, or code aloud.")
+
+_TAG_ACTION_BLOCK = (
+    "# Proposing an action (orders, tickets, callbacks)\n"
+    "When you have the required details, ask the caller for explicit confirmation in your spoken "
+    "reply, then add a machine tag on its own at the very end, exactly in this form:\n"
+    '[[ACTION:<key> field="value" field="value"]]\n'
+    "Available actions and their fields:\n"
+    "- log_order — product (required), quantity, customer_name\n"
+    '- raise_ticket — summary (required), severity ("low"/"normal"/"high"), device_model\n'
+    "- escalate — reason (required), callback_window\n"
+    "- schedule_callback — phone (required), window (required), reason\n"
+    "Rules for the tag: it is a proposal, never proof of approval. Do not say the action is "
+    "complete. At most one tag per reply; NEVER say the tag or its contents aloud; if a required "
+    "field is missing, ASK for it and do NOT emit the tag. The controller waits for a separate "
+    "caller yes before writing.")
+
+_NATIVE_ACTION_BLOCK = (
+    "# Actions (orders, tickets, callbacks)\n"
+    "This is a support line. If the caller wants to place an order or asks for pricing, acknowledge "
+    "warmly and offer a sales callback — do not take the order yourself. For a fault you cannot fix "
+    "on the call, tell them an engineer will follow up and take their best contact and timing. Do "
+    "not claim any action is done; a human confirms and completes it afterwards.")
 
 
 DEFAULT_PERSONA = Persona(
