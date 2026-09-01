@@ -13,6 +13,7 @@ from multimodal_ingest import (
     build_source_manifest,
     extract_docx,
 )
+from visual_enrichment import OcrBox, EnrichmentError, build_visual_record, validate_visual_payload
 
 
 class MultimodalModelTests(TestCase):
@@ -64,3 +65,21 @@ class DocxIngestTests(TestCase):
             (artifact / "ingest_report.json").write_text(json.dumps({"status": "failed"}))
             with self.assertRaises(IngestError):
                 atomic_publish(artifact, Path(tmp) / "index.sqlite3")
+
+
+class VisualEnrichmentTests(TestCase):
+    def test_ocr_disagreement_and_numeric_claim_require_review(self):
+        boxes = [OcrBox("Start Print", [0, 0, 10, 10], 0.99)]
+        payload = validate_visual_payload({"imageType": "printer_ui", "visibleText": ["Start Print", "120"], "confidence": 0.7}, ocr_boxes=boxes, nearby_text=[])
+        self.assertTrue(payload["reviewRequired"])
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "a.png"
+            image.write_bytes(b"data")
+            record = build_visual_record(image_id="i", document_id="d", image_path=image,
+                                         section="Setup", page="p.1", ordinal=0,
+                                         nearby_text=[], ocr_boxes=boxes, vision=payload)
+            self.assertEqual(record.review_status, "pending")
+
+    def test_unknown_vision_fields_are_rejected(self):
+        with self.assertRaises(EnrichmentError):
+            validate_visual_payload({"caption": "free form", "confidence": 1}, ocr_boxes=[], nearby_text=[])
