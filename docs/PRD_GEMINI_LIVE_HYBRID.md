@@ -1,0 +1,401 @@
+# PRD — Gemini Live Grounded Hybrid Voice Agent
+
+Status: implementation-ready  
+Pilot scope: inbound Indian-English/Hinglish printer support and operations calls  
+Primary user: customer calling Bright Office Products for configuration, diagnosis, order status,
+service tickets, or callbacks
+
+## 1. Outcome
+
+A caller dials a Vobiz Indian number and reaches “Shubh,” who sounds conversational, remembers the
+call, uses company knowledge and tools, and guides the caller rather than reading search results.
+The pilot must test whether Gemini native speech-to-speech supplies materially better timing and
+voice behaviour than the existing Saaras → text LLM → Bulbul pipeline.
+
+The system remains company-owned where correctness matters: data, memory, KB, tool execution,
+approvals, and traces. Gemini is a replaceable realtime conversation provider.
+
+## 2. Product principles
+
+1. **Conversation first.** Short spoken turns, one question at a time, natural acknowledgements,
+   immediate barge-in, no markdown or citations spoken.
+2. **Evidence before technical instruction.** Printer-specific diagnosis must use retrieved manual
+   evidence or the diagnostic tool. Missing evidence produces clarification or escalation.
+3. **Model proposes; code acts.** No model writes directly to orders, tickets, customer records, or
+   callbacks.
+4. **Audio is ephemeral; state is text.** Active acoustic context may remain inside the current
+   Gemini session. Durable memory is structured text and tool receipts.
+5. **One live intelligence path.** Qwen appears only behind a coarse diagnostic tool. No realtime
+   model council or router.
+6. **Measure before replacing.** Existing cascade remains available until S2S wins quality, cost,
+   and reliability gates.
+
+## 3. User journeys
+
+### 3.1 Printer troubleshooting
+
+1. Shubh greets caller once.
+2. Shubh identifies printer model if unknown.
+3. Caller describes issue in English, Hindi, or Hinglish.
+4. Gemini calls `diagnose_printer` before giving model-specific steps.
+5. Diagnostic backend retrieves tenant/device-scoped manual evidence and returns one next step.
+6. Shubh explains that step naturally, then waits.
+7. Call state records completed check and observation.
+8. Agent either continues, creates a confirmed ticket, or closes.
+
+### 3.2 Order status
+
+1. Shubh asks for one missing identifier at a time.
+2. Gemini calls `get_order_status`.
+3. Application returns authoritative status.
+4. Shubh speaks exact status conversationally.
+5. No write confirmation required.
+
+### 3.3 Ticket or callback
+
+1. Gemini gathers required fields.
+2. Gemini summarizes proposed action.
+3. Caller explicitly confirms in a later utterance.
+4. Existing approval/idempotency path executes once.
+5. Receipt is stored and returned.
+6. Shubh states success only after receipt.
+
+### 3.4 Immediate danger
+
+Smoke, sparks, burning smell, electric shock, fire, or injury triggers fixed safe audio/text before
+KB retrieval or model inference. Pending TTS/audio is cleared. Model may resume only after the
+immediate instruction is delivered.
+
+## 4. System architecture
+
+```text
+Vobiz DID
+   │ 16 kHz mono PCM + call events
+   ▼
+VobizFrameSerializer / Pipecat transport
+   │
+   ├── deterministic danger detector
+   ├── call lifecycle + metrics
+   ▼
+GeminiLiveLLMService
+   ├── native VAD / turn-taking
+   ├── input and output transcription
+   ├── native audio response
+   ├── interruption events
+   ├── context-window compression
+   └── function-call events
+            │
+            ▼
+GroundedToolDispatcher
+   ├── search_printer_knowledge  ── SQLite FTS5
+   ├── diagnose_printer          ── KB + Qwen/text reasoner
+   ├── get_order_status          ── DB/service
+   ├── create_service_ticket     ── approval + idempotency + audit
+   └── schedule_callback         ── approval + idempotency + audit
+            │
+            ▼
+CallSession + ContextCheckpoint
+   ├── exact structured state
+   ├── recent transcript
+   ├── tool receipts/citations
+   └── compact text checkpoint
+```
+
+### Existing components to reuse
+
+- `src/vobiz_serializer.py`: carrier protocol and media frames.
+- `src/oncall_session.py`: tenant/call isolation, cancellation generation, pending action.
+- `src/oncall_kb.py`: tenant/device-scoped retrieval.
+- `src/oncall_engineer.py`: deterministic safety, grounding patterns, memory and action helpers.
+- `src/agent_toolkit.py`: validated client-configurable action path.
+- `src/oncall_persona.py`: identity and behavioural policy.
+- `src/voice_pipecat.py`: application, WebSocket lifecycle, hangup authority and observability seam.
+- `src/reasoner.py`: OpenAI-compatible text reasoner for optional Qwen diagnosis.
+
+### New components
+
+- `src/gemini_live.py`: Gemini S2S configuration and event adapter.
+- `src/grounded_tools.py`: small tool schemas and dispatcher that reuse existing KB/action code.
+- `src/context_checkpoint.py`: checkpoint schema, trigger policy, fresh-session handover.
+- Tests in `tests/test_gemini_live_core.py`; extend integration coverage where existing fixtures fit.
+
+Do not create a second application server or duplicate Vobiz/session code.
+
+## 5. Realtime pipeline
+
+### 5.1 Start
+
+1. Authenticate Vobiz WebSocket using existing secret handling.
+2. Validate tenant and call IDs; reserve one `CallSession`.
+3. Create Gemini session using `gemini-3.1-flash-live-preview` by default.
+4. Configure audio response, chosen voice, low/minimal thinking, input/output transcription,
+   context compression, session resumption, system instruction, and five tool declarations.
+5. Do not play greeting until Vobiz start and Gemini setup are both complete.
+
+### 5.2 Inbound audio
+
+- Forward 20–40 ms PCM chunks; do not accumulate one-second buffers.
+- Maintain bounded queues. Reject/drop stale media rather than growing memory.
+- Run only the tiny danger detector outside Gemini.
+- Gemini native activity detection owns ordinary turn-taking for S2S mode.
+- Input transcription updates recent text and structured call state after finalization.
+
+### 5.3 Outbound audio
+
+- Forward Gemini audio as generated; never wait for whole response.
+- Convert sample rate only once, at transport boundary, if Vobiz requires it.
+- Tag queued audio with the session generation.
+- On Gemini `interrupted=true`, increment generation and clear all unsent Vobiz audio immediately.
+- Checkpoints mark only audio Vobiz confirms; never infer playback completion from generation.
+
+### 5.4 Tool call
+
+1. Receive Gemini function call.
+2. Map only allowlisted name and typed arguments.
+3. Bind tenant/call/actor server-side; never trust these fields from model arguments.
+4. For read-only tool, execute and return compact JSON.
+5. For write tool without a confirmed matching pending action, return `confirmation_required`.
+6. For confirmed write, execute through existing toolkit/AgentRunner with idempotency key.
+7. Store receipt before returning success.
+8. Send function response to Gemini.
+
+Gemini may phrase the result. Exact identifiers, quantities, times, prices, order state, and ticket
+numbers must be present in the function response and output transcript QA.
+
+## 6. Tool contracts
+
+Keep schemas small and stable. Tool output never contains prompts, secrets, raw SQL, or excessive
+manual text.
+
+### `search_printer_knowledge`
+
+Input: `query`, optional `device_model`, optional `error_code`.  
+Output: `found`, up to three short evidence passages, source IDs, suggested clarification.  
+Side effect: none.
+
+### `diagnose_printer`
+
+Input: problem, device model, observations, completed checks.  
+Implementation: retrieve evidence first, then optional Qwen/text reasoner over only that evidence.  
+Output: assessment, one next safe step, confidence, citations, escalation flag.  
+Side effect: none.  
+Rule: unsupported conclusion forbidden; empty retrieval means clarify/escalate.
+
+### `get_order_status`
+
+Input: order ID or verified caller phone.  
+Output: authoritative order state and relevant dates.  
+Side effect: none.
+
+### `create_service_ticket`
+
+Input: device, issue summary, caller details, requested visit window.  
+Output before confirmation: `confirmation_required`.  
+Output after confirmation: receipt/ticket ID.  
+Side effect: yes; execute exactly once.
+
+### `schedule_callback`
+
+Input: verified phone and requested window.  
+Output before confirmation: `confirmation_required`.  
+Output after confirmation: receipt.  
+Side effect: yes; execute exactly once.
+
+## 7. Context and cost workflow
+
+### Native baseline
+
+Enable Gemini `contextWindowCompression` and `sessionResumption`. Google documents raw audio at
+approximately 25 tokens/second, compounding context billing, audio-only session limits without
+compression, and periodic WebSocket reconnection requirements. Treat resumption as reliability;
+it preserves context and therefore does not itself solve context cost.
+
+### Text checkpoint
+
+Checkpoint contains:
+
+```json
+{
+  "schema_version": 1,
+  "call_id": "...",
+  "language": "hi-IN/en-IN",
+  "phase": "guide",
+  "device": {"model": "L400", "family": "TIJ"},
+  "problem": "Faint printing after warm-up",
+  "observations": ["No error code"],
+  "completed_checks": ["Cartridge replaced"],
+  "pending_action": null,
+  "recent_turns": [],
+  "tool_facts": [],
+  "unresolved_question": "Does restart restore print?"
+}
+```
+
+Rules:
+
+- Exact state comes from application data, not an LLM summary.
+- Summarize only free-form conversation.
+- Keep last two caller/agent text turns verbatim.
+- Preserve every unresolved question, correction, pending action, and tool receipt.
+- Never preserve inferred emotion as fact.
+- Rotate only between turns with no active tool and no queued outbound audio.
+- Warm replacement session and wait for setup completion before atomic swap.
+- If warming fails, continue old session; never sacrifice active call for cost optimization.
+
+Initial feature-flag policy:
+
+- `ONCALL_TEXT_CHECKPOINTS=0` default until native S2S works.
+- A/B trigger at 8 completed turns or estimated 18,000 input tokens.
+- Compare against native compression; ship default-on only if cost falls at least 15% and listener
+  continuity does not regress.
+
+## 8. Human behaviour contract
+
+System instruction must encode:
+
+- Identity: Shubh, AI voice assistant for BOP; disclose clearly when asked or required.
+- Indian-English/Hinglish mirroring; no fake slang or exaggerated accent.
+- Usually one or two short clauses.
+- Ask one question, then wait.
+- Never read citations, JSON, tool names, or manual passages.
+- Never repeat supplied device/order/contact information.
+- Use acknowledgement selectively, not every turn.
+- Do not fabricate delays or say “checked” before tool result.
+- For physical instructions: one step, wait for observation, then continue.
+- Printer-specific instruction requires tool evidence.
+- Uncertainty leads to useful clarification or human escalation.
+- After interruption, respond to new caller intent; do not resume stale sentence.
+
+Use current persona as source. Do not maintain two divergent persona documents in code.
+
+## 9. Functional requirements
+
+- FR1: support three independent concurrent calls.
+- FR2: call state, tools, audio and cancellation isolated by tenant/call.
+- FR3: Vobiz hangup webhook remains authoritative.
+- FR4: native S2S and current cascade selectable by `ONCALL_VOICE_MODE`.
+- FR5: no direct model/database writes.
+- FR6: all technical tool results retain citations in audit but omit them from speech.
+- FR7: every action has approval state, idempotency key and stored receipt.
+- FR8: input/output transcripts are stored only under configured retention policy.
+- FR9: session resumption handles planned Gemini connection rollover.
+- FR10: context/checkpoint costs observable per call.
+
+## 10. Non-functional gates
+
+### Experience
+
+- End-of-speech to first audible agent audio: p50 ≤800 ms, p95 ≤1.3 s.
+- Confirmed interruption to silence: p95 ≤200 ms; stretch target 150 ms.
+- No output gap above 400 ms after audio starts.
+- No repeated known question in scripted evaluation set.
+- Blind preference: Gemini S2S wins over cascade in at least 60% of rated calls.
+
+### Intelligence and safety
+
+- Exact names, codes, quantities, numbers and dates ≥97%.
+- Unsupported printer-specific instructions: zero in release set.
+- Unapproved writes: zero.
+- Duplicate writes: zero under retries, reconnects and interruption.
+- Every danger case begins fixed safety instruction before model response.
+
+### Reliability
+
+- Three concurrent 60-minute synthetic calls without cross-call leakage or unbounded queues.
+- Gemini connection rollover resumes without repeated greeting/action.
+- Gemini hard failure produces short recoverable message or callback route; never duplicate action.
+
+### Cost
+
+- Record actual Gemini input audio, output audio, text/transcription, cached/context and Qwen usage.
+- AI-stack target ≤INR 1.35/min p95; telephony recorded separately.
+- Text checkpoint feature ships only from measured savings, not projected pricing.
+
+## 11. Roadmap
+
+### Milestone 0 — freeze baseline
+
+- Preserve and run current voice-core tests.
+- Capture five cascade recordings and latency/cost baseline.
+- Document current uncommitted changes; do not overwrite them.
+
+Exit: reproducible baseline and clean test evidence.
+
+### Milestone 1 — direct Gemini call
+
+- Add dependency extra and configuration.
+- Build Gemini service adapter inside existing Pipecat/Vobiz application.
+- Pass audio both directions, handle interruption, hangup and one voice.
+- No production tools yet; use safe echo/conversation test tenant.
+
+Exit: ten-minute real DID call with stable bidirectional audio and interruption.
+
+### Milestone 2 — grounded tools and state
+
+- Register five tools through one dispatcher.
+- Reuse KB and action gates.
+- Bind calls to `CallSession`.
+- Store transcripts, citations and receipts.
+- Enforce danger route before Gemini.
+
+Exit: one real troubleshooting call, one order lookup, one confirmed ticket; no unsupported steps.
+
+### Milestone 3 — context cost control
+
+- Enable native compression/resumption.
+- Add usage telemetry.
+- Implement feature-flagged text checkpoint warming/swap.
+- A/B long calls and choose threshold.
+
+Exit: measured cost curve and continuity result for 5-, 10-, 20-, 40-minute calls.
+
+### Milestone 4 — Qwen diagnostic backend
+
+- Wrap existing reasoner as `diagnose_printer` backend.
+- Retrieve first; send compact evidence only.
+- Run Qwen in shadow against Gemini before enabling caller-facing output.
+- Prefer Qwen only when it wins accuracy or cost after added latency.
+
+Exit: release set passes and p95 added diagnosis latency remains acceptable with acknowledgement.
+
+### Milestone 5 — pilot
+
+- Three-call concurrency soak.
+- Blind listening test.
+- Review provider invoice against telemetry.
+- Roll out to limited DID hours with human escalation.
+
+Exit: acceptance gates met and rollback exercised.
+
+## 12. Provider-neutral boundary
+
+Do not invent a universal realtime protocol. Keep narrow application-facing operations:
+
+```python
+class RealtimeVoiceSession(Protocol):
+    async def start(self, call: CallSession) -> None: ...
+    async def send_audio(self, pcm: bytes) -> None: ...
+    async def send_tool_result(self, call_id: str, name: str, result: dict) -> None: ...
+    async def interrupt(self) -> None: ...
+    async def close(self, reason: str) -> None: ...
+    def events(self) -> AsyncIterator[RealtimeEvent]: ...
+```
+
+Only implement Gemini. Interface exists to keep Vobiz and controller independent, not to promise
+drop-in behavioural parity across S2S vendors.
+
+## 13. Rollback
+
+- `ONCALL_VOICE_MODE=cascade` restores current Saaras/Bulbul path.
+- No schema migration may make cascade unreadable.
+- New tables/columns must be additive.
+- A failed checkpoint continues current Gemini session.
+- A failed Qwen diagnosis returns grounded clarification/escalation, not a second model chain.
+
+## 14. Source references
+
+- [Gemini Live session management](https://ai.google.dev/gemini-api/docs/live-api/session-management)
+- [Gemini Live best practices](https://ai.google.dev/gemini-api/docs/live-api/best-practices)
+- [Gemini Live WebSocket API](https://ai.google.dev/api/live)
+- [Pipecat Gemini Live service](https://docs.pipecat.ai/api-reference/server/services/s2s/gemini-live)
+

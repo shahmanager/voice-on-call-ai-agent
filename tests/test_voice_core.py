@@ -12,9 +12,12 @@ from unittest.mock import patch
 import oncall_kb
 import oncall_engineer
 import agent_toolkit
+import voice_pipecat
 from agent_runtime import ApprovalRequired
+from oncall_persona import AcknowledgementPolicy, DEFAULT_PERSONA, action_confirmation_line
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
-from reasoner import ClauseAggregator, ReasonerConfig, extract_actions, normalize_for_speech
+from reasoner import (ClauseAggregator, OpenAICompatibleReasoner, ReasonerConfig, SpokenTurnStream,
+                      extract_actions, normalize_for_speech)
 from vobiz_serializer import VobizProtocol, VobizProtocolError
 
 
@@ -67,6 +70,63 @@ class SessionTests(unittest.TestCase):
         session.interrupt()
         self.assertFalse(session.is_current(token))
 
+    def test_action_is_proposed_then_resolved_by_a_distinct_caller_turn(self):
+        session = CallSession("tenant", "call")
+        session.propose_action("log_order", {"product": "B10 ink", "quantity": "2"})
+
+        status, action = session.resolve_pending_action("yes, please do that")
+
+        self.assertEqual(status, "confirmed")
+        self.assertEqual(action["key"], "log_order")
+        self.assertIsNone(session.pending_action)
+
+    def test_negative_cancels_and_ambiguous_confirmation_does_not_execute(self):
+        session = CallSession("tenant", "call")
+        session.propose_action("raise_ticket", {"summary": "won't power on"})
+        status, action = session.resolve_pending_action("maybe later")
+        self.assertEqual((status, action), ("ambiguous", None))
+        self.assertIsNotNone(session.pending_action)
+
+        status, action = session.resolve_pending_action("no, don't create it")
+        self.assertEqual(status, "declined")
+        self.assertEqual(action["key"], "raise_ticket")
+        self.assertIsNone(session.pending_action)
+
+    def test_weak_acknowledgement_is_not_action_approval(self):
+        session = CallSession("tenant", "call")
+        session.propose_action("log_order", {"product": "ink"})
+        status, action = session.resolve_pending_action("okay, first tell me the price please")
+        self.assertEqual((status, action), ("ambiguous", None))
+        self.assertIsNotNone(session.pending_action)
+
+    def test_structured_context_remembers_completed_step(self):
+        session = CallSession("tenant", "call", device_model="B10")
+        session.problem = "ink is not printing"
+        session.remember_instruction("Wipe the cartridge contacts with a dry cloth.")
+        session.observe_caller("Done, I cleaned it")
+
+        context = session.prompt_context()
+        self.assertIn("Wipe the cartridge contacts", context["completed_checks"][0])
+        self.assertEqual(context["problem"], "ink is not printing")
+
+    def test_hinglish_action_confirmation_is_understood(self):
+        session = CallSession("tenant", "call")
+        session.propose_action("raise_ticket", {"summary": "power issue"})
+        status, action = session.resolve_pending_action("haan, kar do please")
+        self.assertEqual(status, "confirmed")
+        self.assertEqual(action["key"], "raise_ticket")
+
+        session.propose_action("raise_ticket", {"summary": "power issue"})
+        status, _ = session.resolve_pending_action("nahi, rehne do")
+        self.assertEqual(status, "declined")
+
+    def test_greeting_is_not_mistaken_for_the_problem(self):
+        session = CallSession("tenant", "call")
+        self.assertFalse(session.capture_problem("Hi, how are you today?"))
+        self.assertEqual(session.problem, "")
+        self.assertTrue(session.capture_problem("My printer is not printing black ink"))
+        self.assertEqual(session.problem, "My printer is not printing black ink")
+
 
 class ReasonerTests(unittest.TestCase):
     def test_provider_configuration_is_interchangeable(self):
@@ -94,6 +154,82 @@ class ReasonerTests(unittest.TestCase):
         spoken = normalize_for_speech("Use USB-C at 3:30. **Do not** open JSON.")
         self.assertNotIn("**", spoken)
         self.assertIn("three thirty", spoken)
+
+    def test_spoken_stream_emits_complete_sentences_before_generation_finishes(self):
+        stream = SpokenTurnStream(min_chars=5, max_chars=100)
+        self.assertEqual(stream.feed("Right. "), ["Right."])
+        self.assertEqual(stream.feed("Please clean the contacts"), [])
+        self.assertEqual(stream.feed(" gently. "), ["Please clean the contacts gently."])
+
+        tail, actions = stream.finish()
+        self.assertEqual(tail, [])
+        self.assertEqual(actions, [])
+
+    def test_spoken_stream_never_speaks_action_tags(self):
+        stream = SpokenTurnStream(min_chars=5, max_chars=100)
+        spoken = stream.feed("I'll record that. [[ACTION:log_order ")
+        spoken.extend(stream.feed('product="B10 ink" quantity="2"]]'))
+        tail, actions = stream.finish()
+        spoken.extend(tail)
+
+        self.assertEqual(spoken, ["I'll record that."])
+        self.assertEqual(actions, [{"key": "log_order",
+                                    "fields": {"product": "B10 ink", "quantity": "2"}}])
+
+
+class ReasonerCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_closing_stream_stops_the_transport_producer(self):
+        stopped = __import__("threading").Event()
+
+        class FakeReasoner(OpenAICompatibleReasoner):
+            def _stream_sync(self, system, user, *, max_tokens, stop_event=None,
+                             response_holder=None):
+                yield "first"
+                stop_event.wait(1)
+                if stop_event.is_set():
+                    stopped.set()
+
+        config = ReasonerConfig("local", "http://127.0.0.1:8000/v1", "", "fake")
+        stream = FakeReasoner(config).stream("system", "user")
+        self.assertEqual(await anext(stream), "first")
+        await stream.aclose()
+        self.assertTrue(await asyncio.to_thread(stopped.wait, 0.5))
+
+
+class ConversationStyleTests(unittest.TestCase):
+    def test_acknowledgement_is_latency_triggered_and_not_repeated(self):
+        policy = AcknowledgementPolicy(threshold_ms=350, min_turn_gap=3)
+        self.assertFalse(policy.should_speak(turn=1, elapsed_ms=220, grounded=True))
+        self.assertTrue(policy.should_speak(turn=1, elapsed_ms=400, grounded=True))
+        self.assertFalse(policy.should_speak(turn=2, elapsed_ms=700, grounded=True))
+        self.assertTrue(policy.should_speak(turn=4, elapsed_ms=700, grounded=True))
+        self.assertFalse(policy.should_speak(turn=5, elapsed_ms=700, grounded=False))
+
+    def test_persona_uses_native_script_for_hindi_tts_words(self):
+        prompt = DEFAULT_PERSONA.system_prompt()
+        self.assertIn("Devanagari", prompt)
+        self.assertIn("Romanized", prompt)
+
+    def test_action_proposal_always_ends_with_a_confirmation_question(self):
+        self.assertEqual(action_confirmation_line("I can create a ticket for this."),
+                         "Should I record that for you?")
+        self.assertEqual(action_confirmation_line("Should I create that ticket?"), "")
+
+
+class VoiceGatewaySecurityTests(unittest.TestCase):
+    def test_browser_demo_never_embeds_the_vobiz_webhook_secret(self):
+        with patch.dict(os.environ, {
+            "ONCALL_ENABLE_BROWSER_DEMO": "1",
+            "ONCALL_BROWSER_TOKEN": "browser-only-token",
+            "VOBIZ_WEBHOOK_SECRET": "carrier-webhook-secret",
+        }, clear=True):
+            html = voice_pipecat.browser_demo_html()
+        self.assertIn("browser-only-token", html)
+        self.assertNotIn("carrier-webhook-secret", html)
+
+    def test_browser_demo_is_disabled_without_an_explicit_token(self):
+        with patch.dict(os.environ, {"ONCALL_ENABLE_BROWSER_DEMO": "0"}, clear=True):
+            self.assertIsNone(voice_pipecat.browser_demo_html())
 
 
 class TenantKnowledgeTests(unittest.TestCase):

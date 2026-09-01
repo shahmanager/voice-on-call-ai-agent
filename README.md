@@ -135,6 +135,10 @@ set PYTHONPATH=..\launch_sprint\service_ops_demo
 python src/voice_pipecat.py        # ws://host:8767/vobiz/media + POST /vobiz/hangup
 ```
 
+The direct-microphone page on port 8767 is disabled by default. For a private test only, set
+`ONCALL_ENABLE_BROWSER_DEMO=1` and a separate `ONCALL_BROWSER_TOKEN`. The page never receives
+`VOBIZ_WEBHOOK_SECRET`; that secret is carrier-only and must arrive in `x-oncall-token`.
+
 Configure the Vobiz stream as mono L16 at sixteen kilohertz, pass `x-oncall-token` as an extra
 header, and include `tenant_id` plus `call_id` in the media URL. Outbound audio is mono L16 at
 twenty-four kilohertz. The Vobiz hangup webhook is authoritative and must POST the same IDs to

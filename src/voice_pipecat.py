@@ -17,10 +17,10 @@ from typing import Any
 
 import agent_toolkit
 import oncall_engineer
-from oncall_persona import DEFAULT_PERSONA
+from oncall_persona import AcknowledgementPolicy, DEFAULT_PERSONA, action_confirmation_line
 from oncall_session import CallCapacityError, CallSession, SessionRegistry
-from reasoner import (FallbackReasoner, ReasonerConfig, ReasonerError,
-                      configured_reasoners_from_env, extract_actions, normalize_for_speech)
+from reasoner import (FallbackReasoner, ReasonerConfig, ReasonerError, SpokenTurnStream,
+                      configured_reasoners_from_env, normalize_for_speech)
 from vobiz_serializer import VobizFrameSerializer, VobizProtocol
 
 # FastAPI resolves an endpoint's parameter annotations with get_type_hints against the endpoint's
@@ -48,7 +48,7 @@ TOOLKIT = agent_toolkit.ToolkitRegistry()
 
 
 async def log_call_action(session: CallSession, action_key: str, fields: dict[str, Any], *,
-                          confirmed: bool) -> dict[str, Any]:
+                          confirmed: bool, action_nonce: int | None = None) -> dict[str, Any]:
     """Log an agent action (order/ticket/callback/…) from a live call to the dashboard.
 
     The single write seam the voice agent uses to *act*, mirroring the dashboard's /action route.
@@ -61,12 +61,12 @@ async def log_call_action(session: CallSession, action_key: str, fields: dict[st
     if action.side_effect and not confirmed:
         return {"needs_confirmation": True, "action": action.key, "label": action.label}
     # A confirmed call action is approved by the caller; the generation token stamps which turn.
-    approval_id = session.generation + 1
+    approval_id = max(1, int(action_nonce or session.action_sequence or 1))
     result = await asyncio.to_thread(
         agent_toolkit.log_action, DB, action_key, fields, registry=TOOLKIT,
         tenant_id=session.tenant_id, call_id=session.call_id, client=session.client,
         created_by="voice-agent", approval_id=approval_id,
-        idempotency_key=f"{session.call_id}:{action_key}:{session.generation}")
+        idempotency_key=f"{session.call_id}:{action_key}:{approval_id}")
     _event("action_logged", session, action=action_key, target=result.get("target"),
            duplicate=bool(result.get("duplicate")))
     return result
@@ -80,10 +80,16 @@ def _event(name: str, session: CallSession, **fields: Any) -> None:
 
 
 def _authorized(headers: Any, query_token: str = "") -> bool:
-    """Validate the deployment-owned secret configured as a Vobiz extra header."""
-    expected = os.environ.get("VOBIZ_WEBHOOK_SECRET", "")
-    supplied = str(query_token or headers.get("x-oncall-token", ""))
-    return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+    """Accept the carrier header or the explicitly enabled, lower-privilege demo token."""
+    carrier_expected = os.environ.get("VOBIZ_WEBHOOK_SECRET", "")
+    carrier_supplied = str(headers.get("x-oncall-token", ""))
+    if carrier_expected and carrier_supplied and hmac.compare_digest(
+            carrier_expected, carrier_supplied):
+        return True
+    browser_expected = os.environ.get("ONCALL_BROWSER_TOKEN", "")
+    browser_enabled = os.environ.get("ONCALL_ENABLE_BROWSER_DEMO", "0") == "1"
+    return bool(browser_enabled and browser_expected and query_token and
+                hmac.compare_digest(browser_expected, str(query_token)))
 
 
 def _latest_user_text(context: Any) -> str:
@@ -103,8 +109,10 @@ def _voice_imports() -> dict[str, Any]:
     """Import the optional Pipecat runtime only inside the isolated voice process."""
     from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
     from pipecat.audio.vad.silero import SileroVADAnalyzer
+    from pipecat.audio.vad.vad_analyzer import VADParams
     from pipecat.frames.frames import (InputAudioRawFrame, InterruptionFrame, LLMContextFrame,
-        LLMFullResponseEndFrame, LLMFullResponseStartFrame, OutputAudioRawFrame, TextFrame)
+        LLMFullResponseEndFrame, LLMFullResponseStartFrame, OutputAudioRawFrame, TextFrame,
+        TTSSpeakFrame)
     from pipecat.pipeline.pipeline import Pipeline
     from pipecat.pipeline.runner import PipelineRunner
     from pipecat.pipeline.task import PipelineParams, PipelineTask
@@ -127,8 +135,9 @@ def build_task(websocket: Any, session: CallSession):
     p = _voice_imports()
     FrameProcessor, FrameDirection = p["FrameProcessor"], p["FrameDirection"]
     LLMContextFrame, InterruptionFrame = p["LLMContextFrame"], p["InterruptionFrame"]
-    ResponseStart, ResponseEnd, TextFrame = (p["LLMFullResponseStartFrame"],
-                                             p["LLMFullResponseEndFrame"], p["TextFrame"])
+    ResponseStart, ResponseEnd, TextFrame, TTSSpeakFrame = (
+        p["LLMFullResponseStartFrame"], p["LLMFullResponseEndFrame"], p["TextFrame"],
+        p["TTSSpeakFrame"])
     config = ReasonerConfig.from_env()
     reasoner = FallbackReasoner(configured_reasoners_from_env())
 
@@ -142,6 +151,12 @@ def build_task(websocket: Any, session: CallSession):
             if isinstance(frame, self.frame_type) and frame.sample_rate and frame.num_channels:
                 seconds = len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
                 session.metrics[self.metric] = session.metrics.get(self.metric, 0.0) + seconds
+                if self.metric == "tts_audio_seconds":
+                    turn_started = session.metrics.pop("_turn_started_monotonic", None)
+                    if turn_started is not None:
+                        latency_ms = (time.monotonic() - turn_started) * 1000
+                        session.metrics["last_controller_to_audio_ms"] = latency_ms
+                        _event("tts_first_audio", session, latency_ms=round(latency_ms, 2))
             await self.push_frame(frame, direction)
 
     class GroundedVoiceController(FrameProcessor):
@@ -149,11 +164,17 @@ def build_task(websocket: Any, session: CallSession):
             super().__init__(name=f"grounded-controller-{session.call_id}")
             self._last_utterance = ""
             self._turn_count = 0
+            self._active_response: asyncio.Task | None = None
+            self._acknowledgements = AcknowledgementPolicy(
+                threshold_ms=int(os.environ.get("ONCALL_ACK_THRESHOLD_MS", "350")),
+                min_turn_gap=int(os.environ.get("ONCALL_ACK_MIN_TURN_GAP", "3")))
 
         async def process_frame(self, frame, direction):
             await super().process_frame(frame, direction)
             if isinstance(frame, InterruptionFrame):
                 session.interrupt()
+                if self._active_response and not self._active_response.done():
+                    self._active_response.cancel()
                 _event("barge_in", session)
                 await self.push_frame(frame, direction)
                 return
@@ -164,9 +185,58 @@ def build_task(websocket: Any, session: CallSession):
             if not utterance or utterance == self._last_utterance:
                 return
             self._last_utterance = utterance
-            generation = session.generation
             self._turn_count += 1
+            if self._active_response and not self._active_response.done():
+                session.interrupt()
+                self._active_response.cancel()
+            self._active_response = self.create_task(
+                self._handle_utterance(utterance, session.generation),
+                name=f"reply-{session.call_id}-{self._turn_count}")
+
+        async def _speak_short(self, text: str) -> None:
+            await self.push_frame(ResponseStart())
+            await self.push_frame(TextFrame(normalize_for_speech(text) + " "))
+            await self.push_frame(ResponseEnd())
+
+        async def _handle_pending_action(self, utterance: str) -> bool:
+            if not session.pending_action:
+                return False
+            status, action = session.resolve_pending_action(utterance)
+            if status == "ambiguous":
+                reply = "Just to confirm, should I record that for you?"
+            elif status == "declined":
+                reply = "No problem, I haven't recorded it. What would you like to do next?"
+            elif status == "confirmed" and action:
+                try:
+                    await log_call_action(session, action["key"], action["fields"], confirmed=True,
+                                          action_nonce=action.get("nonce"))
+                    reply = "Done, I've recorded that for you. Is there anything else?"
+                except Exception as exc:  # noqa: BLE001 - preserve the live call
+                    _event("action_failed", session, action=action.get("key"),
+                           error_type=type(exc).__name__)
+                    reply = "I couldn't record that just now. Shall I arrange a callback instead?"
+            else:
+                return False
+            await self._speak_short(reply)
+            await asyncio.to_thread(
+                oncall_engineer.log_conversation_turn, DB, tenant_id=session.tenant_id,
+                call_id=session.call_id, client=session.client, actor=session.actor,
+                utterance=utterance, reply=reply, mode=f"action_{status}")
+            return True
+
+        async def _handle_utterance(self, utterance: str, generation: int) -> None:
+            try:
+                await self._run_turn(utterance, generation)
+            except asyncio.CancelledError:
+                _event("response_cancelled", session)
+                raise
+
+        async def _run_turn(self, utterance: str, generation: int) -> None:
+            if await self._handle_pending_action(utterance):
+                return
+            session.observe_caller(utterance)
             started = time.monotonic()
+            session.metrics["_turn_started_monotonic"] = started
             prepared = await asyncio.to_thread(
                 oncall_engineer.prepare_turn, DB, utterance, actor=session.actor,
                 permissions=frozenset({"kb:read"}), device_model=session.device_model,
@@ -175,37 +245,48 @@ def build_task(websocket: Any, session: CallSession):
             if prepared.device.get("known"):
                 session.device_model = prepared.device.get("display_name", session.device_model)
                 session.device_family = prepared.device.get("device_family", session.device_family)
-            if not session.problem and len(utterance.split()) > 2:
-                session.problem = utterance[:240]
+            session.capture_problem(utterance)
             session.phase = "guide" if prepared.retrieval.get("found") else "understand"
             _event("turn_prepared", session,
                    retrieval_ms=round((time.monotonic() - started) * 1000, 2),
                    grounded=bool(prepared.retrieval.get("found")))
-            await self.push_frame(ResponseStart())
             if prepared.immediate_reply:
                 spoken = normalize_for_speech(prepared.immediate_reply)
-                await self.push_frame(TextFrame(spoken + " "))
-                await self.push_frame(ResponseEnd())
+                await self._speak_short(spoken)
                 await asyncio.to_thread(oncall_engineer.finalize_turn, prepared, spoken, mode="safety_rule")
                 return
             fallback = normalize_for_speech(oncall_engineer.deterministic_reply(prepared))
             if not reasoner.configured:
-                await self.push_frame(TextFrame(fallback + " "))
-                await self.push_frame(ResponseEnd())
+                await self._speak_short(fallback)
                 await asyncio.to_thread(oncall_engineer.finalize_turn, prepared, fallback, mode="deterministic")
                 return
-            # Immediate filler on a grounded technical turn: the caller hears "let me check the
-            # specifications" within ~300ms while the ~1s LLM runs behind it, so the perceived
-            # first response is sub-second and the answer follows seamlessly. This is both the
-            # human touch and the latency mask. TTS speaks this clause before the answer's first.
-            if prepared.retrieval.get("found"):
-                await self.push_frame(TextFrame(DEFAULT_PERSONA.thinking_filler(self._turn_count) + " "))
-                session.metrics["fillers"] = session.metrics.get("fillers", 0.0) + 1
-            system, user = oncall_engineer.streaming_prompt(prepared)
+            system, user = oncall_engineer.streaming_prompt(
+                prepared, call_state=session.prompt_context())
             full = []
+            spoken_chunks: list[str] = []
+            requested: list[dict[str, Any]] = []
             first_token = False
+            response_started = False
+            stream = SpokenTurnStream()
+            iterator = reasoner.stream(system, user, max_tokens=180).__aiter__()
+            first_task = asyncio.create_task(anext(iterator), name=f"first-token-{session.call_id}")
             try:
-                async for delta in reasoner.stream(system, user, max_tokens=180):
+                reasoner_started = time.monotonic()
+                done, _ = await asyncio.wait(
+                    {first_task}, timeout=self._acknowledgements.threshold_ms / 1000)
+                if not done and self._acknowledgements.should_speak(
+                    turn=self._turn_count,
+                    elapsed_ms=(time.monotonic() - reasoner_started) * 1000,
+                    grounded=bool(prepared.retrieval.get("found"))):
+                    filler = DEFAULT_PERSONA.thinking_filler(self._turn_count)
+                    await self.push_frame(TTSSpeakFrame(filler, append_to_context=False))
+                    session.metrics["fillers"] = session.metrics.get("fillers", 0.0) + 1
+                try:
+                    first_delta = await first_task
+                except StopAsyncIteration:
+                    first_delta = ""
+                deltas = _prepend_async(first_delta, iterator)
+                async for delta in deltas:
                     if not session.is_current(generation):
                         return
                     if not first_token:
@@ -216,46 +297,75 @@ def build_task(websocket: Any, session: CallSession):
                                provider=reasoner.active_config.provider,
                                model=reasoner.active_config.model)
                     full.append(delta)
-                # Speak the WHOLE reply as one piece — a short phone reply synthesized in one go
-                # has natural, even modulation (like the approved voice sample). Clause-by-clause
-                # streaming gave each fragment its own flat prosody: choppy, robotic, "read-aloud".
-                # The immediate filler above already covers the ~1s the model takes, so latency is
-                # fine. The [[ACTION:...]] tags are stripped before speaking and run after.
-                spoken_text, requested = extract_actions("".join(full))
-                for act in requested:
-                    try:
-                        await log_call_action(session, act["key"], act["fields"], confirmed=True)
-                    except Exception as exc:  # noqa: BLE001 - one bad tag must not drop the call
-                        _event("action_failed", session, action=act.get("key"),
-                               error_type=type(exc).__name__)
+                    for sentence in stream.feed(delta):
+                        if not response_started:
+                            await self.push_frame(ResponseStart())
+                            response_started = True
+                        spoken_chunks.append(sentence)
+                        await self.push_frame(TextFrame(sentence + " "))
+                tail, requested = stream.finish()
+                for sentence in tail:
+                    if not response_started:
+                        await self.push_frame(ResponseStart())
+                        response_started = True
+                    spoken_chunks.append(sentence)
+                    await self.push_frame(TextFrame(sentence + " "))
+                for act in requested[:1]:
+                    session.propose_action(act["key"], act["fields"])
+                    _event("action_proposed", session, action=act["key"])
+                if requested:
+                    confirmation = action_confirmation_line(" ".join(spoken_chunks))
+                    if confirmation:
+                        if not response_started:
+                            await self.push_frame(ResponseStart())
+                            response_started = True
+                        spoken_chunks.append(confirmation)
+                        await self.push_frame(TextFrame(confirmation + " "))
                 provider = reasoner.active_config.provider if reasoner.active_config else config.provider
-                reply, mode = normalize_for_speech(spoken_text) or fallback, f"model:{provider}"
-                if reply and session.is_current(generation):
-                    await self.push_frame(TextFrame(reply))
+                reply, mode = " ".join(spoken_chunks).strip() or fallback, f"model:{provider}"
+                if not spoken_chunks and session.is_current(generation):
+                    await self.push_frame(ResponseStart())
+                    response_started = True
+                    await self.push_frame(TextFrame(reply + " "))
             except ReasonerError:
-                if full:
-                    provider = reasoner.active_config.provider if reasoner.active_config else config.provider
-                    partial, _ = extract_actions("".join(full))   # strip any tag before speaking
-                    reply, mode = normalize_for_speech(partial), f"partial:{provider}"
-                else:
-                    reply, mode = fallback, "deterministic_fallback"
-                # Speak whatever we have. Nothing was pushed during streaming (whole-reply synth),
-                # so without this a mid-reply reasoner failure would leave the caller in dead air.
-                if reply and session.is_current(generation):
-                    await self.push_frame(TextFrame(reply))
+                tail, _ = stream.finish()
+                for sentence in tail:
+                    if not response_started:
+                        await self.push_frame(ResponseStart())
+                        response_started = True
+                    spoken_chunks.append(sentence)
+                    await self.push_frame(TextFrame(sentence + " "))
+                reply = " ".join(spoken_chunks).strip() or fallback
+                mode = "partial" if spoken_chunks else "deterministic_fallback"
+                if not spoken_chunks and session.is_current(generation):
+                    await self.push_frame(ResponseStart())
+                    response_started = True
+                    await self.push_frame(TextFrame(reply + " "))
                 _event("reasoner_error", session, provider=(
                     reasoner.active_config.provider if reasoner.active_config else config.provider))
             if session.is_current(generation):
+                if not response_started:
+                    await self.push_frame(ResponseStart())
                 await self.push_frame(ResponseEnd())
                 await asyncio.to_thread(oncall_engineer.finalize_turn, prepared, reply, mode=mode)
+                if prepared.retrieval.get("found") and not requested:
+                    session.remember_instruction(reply)
                 _event("turn_complete", session,
                        latency_ms=round((time.monotonic() - started) * 1000, 2), mode=mode)
+
+    async def _prepend_async(first: str, iterator):
+        if first:
+            yield first
+        async for item in iterator:
+            yield item
 
     sarvam_key = os.environ.get("SARVAM_API_KEY", "")
     if not sarvam_key:
         raise RuntimeError("SARVAM_API_KEY is required for a live call")
     serializer = VobizFrameSerializer(VobizProtocol(input_sample_rate=16000, output_sample_rate=24000))
-    vad = p["SileroVADAnalyzer"]()
+    vad = p["SileroVADAnalyzer"](
+        sample_rate=16000,
+        params=p["VADParams"](stop_secs=float(os.environ.get("ONCALL_VAD_STOP_SECS", "0.2"))))
     strategies = p["UserTurnStrategies"](stop=[p["TurnAnalyzerUserTurnStopStrategy"](
         turn_analyzer=p["LocalSmartTurnAnalyzerV3"]())])
     user_params = p["LLMUserAggregatorParams"](
@@ -269,11 +379,9 @@ def build_task(websocket: Any, session: CallSession):
     stt = p["SarvamSTTService"](api_key=sarvam_key, sample_rate=16000, mode="codemix",
         settings=p["SarvamSTTService"].Settings(model="saaras:v3", language=None))
     tts = p["SarvamTTSService"](api_key=sarvam_key, sample_rate=24000,
-        # TOKEN mode: text goes to Sarvam's streaming WS continuously instead of one synth PER
-        # SENTENCE. Per-sentence synth is what made replies choppy and "read-aloud" (each sentence
-        # got its own flat prosody); continuous synth carries natural modulation across the whole
-        # reply, like the approved voice sample. (aggregate_sentences=False is the deprecated alias.)
-        text_aggregation_mode=p["TextAggregationMode"].TOKEN,
+        # The controller releases complete sentences while generation is still in progress.
+        # Sentence aggregation preserves prosody and one response context avoids isolated clips.
+        text_aggregation_mode=p["TextAggregationMode"].SENTENCE,
         # NB: do NOT set min_buffer_size — Sarvam's TTS WebSocket rejects it in the config
         # ("Input parameters has to be a valid...") and closes the socket immediately, so no
         # audio is ever produced. Reproduced directly against wss://api.sarvam.ai/text-to-speech/ws:
@@ -326,7 +434,7 @@ _LIVE_HTML = r"""<!doctype html><html><head><meta charset="utf-8"><title>Talk to
       <div id="mic" style="height:100%;width:0;background:#3fb950;transition:width .05s"></div></div></div>
 </div>
 <script>
-const TOKEN="__TOKEN__";
+const TOKEN=__TOKEN__;
 let ws,micCtx,playCtx,proc,stream,inRate=16000,sources=[],playHead=0;
 const $=id=>document.getElementById(id), status=t=>$("status").innerHTML='<span class="dot"></span>'+t;
 function b64FromBytes(bytes){let s="";for(let i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s);}
@@ -384,6 +492,16 @@ $("call").onclick=call;$("hang").onclick=hang;
 </script></body></html>"""
 
 
+def browser_demo_html() -> str | None:
+    """Render the optional mic demo without ever exposing the carrier webhook secret."""
+    if os.environ.get("ONCALL_ENABLE_BROWSER_DEMO", "0") != "1":
+        return None
+    token = os.environ.get("ONCALL_BROWSER_TOKEN", "")
+    if not token:
+        return None
+    return _LIVE_HTML.replace("__TOKEN__", json.dumps(token))
+
+
 def create_app():
     try:
         from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -394,7 +512,10 @@ def create_app():
     @app.get("/")
     async def index():
         from fastapi.responses import HTMLResponse
-        return HTMLResponse(_LIVE_HTML.replace("__TOKEN__", os.environ.get("VOBIZ_WEBHOOK_SECRET", "")))
+        html = browser_demo_html()
+        if html is None:
+            raise HTTPException(status_code=404, detail="browser demo disabled")
+        return HTMLResponse(html)
 
     @app.get("/health")
     async def health():
@@ -404,7 +525,8 @@ def create_app():
                 "reasoner": config.provider, "reasoner_configured": bool(available),
                 "reasoner_fallbacks": [item.provider for item in available[1:]],
                 "sarvam_configured": bool(os.environ.get("SARVAM_API_KEY")),
-                "webhook_secret_set": bool(os.environ.get("VOBIZ_WEBHOOK_SECRET"))}
+                "webhook_secret_set": bool(os.environ.get("VOBIZ_WEBHOOK_SECRET")),
+                "browser_demo_enabled": browser_demo_html() is not None}
 
     @app.websocket("/vobiz/media")
     async def vobiz_media(websocket: WebSocket):

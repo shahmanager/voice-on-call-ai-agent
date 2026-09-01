@@ -585,7 +585,7 @@ def prepare_turn(db_path: Path, utterance: str, *, actor: str,
                         bundle["retrieval"], bundle["device"])
 
 
-def streaming_prompt(turn: PreparedTurn) -> tuple[str, str]:
+def streaming_prompt(turn: PreparedTurn, *, call_state: dict | None = None) -> tuple[str, str]:
     """Build the exact grounded prompt used by a streaming provider adapter."""
     passages = "\n".join(
         f"- ({hit.get('citation', 'manual')}) {hit.get('body', '')}"
@@ -596,14 +596,23 @@ def streaming_prompt(turn: PreparedTurn) -> tuple[str, str]:
         or "(this is the start of the call)"
     device_name = (turn.payload.get("device_model") or
                    turn.payload.get("device_family") or "their printer")
+    state_text = json.dumps(call_state or {}, ensure_ascii=False, separators=(",", ":"))
     user = (
         f"Conversation so far:\n{hist_text}\n\n"
+        f"Structured call memory (do not re-ask known facts or completed checks):\n{state_text}\n\n"
         "Manual excerpts retrieved for the caller's latest message. Use them silently and "
         "ONLY for technical facts. Never read citations or quote a passage verbatim:\n"
         f"{passages}\n\nThe caller (printer: {device_name}) just said: "
         f"\"{turn.payload['utterance']}\"\n\nYour short spoken reply:"
     )
     return DEFAULT_PERSONA.system_prompt(device=turn.payload.get("device_model", "")), user
+
+
+def log_conversation_turn(db_path: Path, *, tenant_id: str, call_id: str, client: str,
+                          actor: str, utterance: str, reply: str, mode: str) -> None:
+    """Persist a deterministic controller turn that intentionally bypassed retrieval."""
+    _log_turn(Path(db_path), tenant_id, call_id, client, actor, utterance,
+              {"found": False, "results": [], "mode": mode}, reply, mode)
 
 
 def deterministic_reply(turn: PreparedTurn) -> str:

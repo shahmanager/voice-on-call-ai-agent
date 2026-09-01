@@ -20,14 +20,15 @@
 pipecat-ai[sarvam,silero,local-smart-turn,websocket]==1.7.0
 
 # --- Runtime configuration (environment variables, never committed) ---
-#   SARVAM_API_KEY ....... Saaras v3 STT + Bulbul v2 TTS + translate   (voice_gateway.py)
+#   SARVAM_API_KEY ....... Saaras v3 STT + Bulbul streaming TTS
 #   ONCALL_REASONER_PROVIDER  openrouter (default), nvidia, gemini, or local
 #   OPENROUTER_API_KEY ... OpenRouter pilot key
 #   NVIDIA_API_KEY ....... NVIDIA hosted pilot key
 #   GEMINI_API_KEY ....... Gemini AI Studio key (OpenAI-compatible endpoint)
 #   LOCAL_BASE_URL ....... local OpenAI-compatible server, loopback HTTP allowed
 #   VOBIZ_WEBHOOK_SECRET . deployment-owned secret configured as Vobiz x-oncall-token
-#   SARVAM_TTS_MODEL ..... defaults to bulbul:v2
-#   SARVAM_TTS_VOICE ..... defaults to supported v2 voice anushka; do not use shubh on v2
+#   SARVAM_TTS_MODEL ..... streaming service defaults to bulbul:v3 (benchmark v2 for cost)
+#   SARVAM_TTS_VOICE ..... defaults to the v3 voice aditya; voice/model must match
+#   ONCALL_BROWSER_TOKEN . separate token for the optional direct-mic demo; never carrier secret
 #   VANTAGE_DB ........... SQLite path for KB + orders + tickets (default: demo.db)
 #   ONCALL_VOICE_MODEL ... optional model id override for the streaming loop

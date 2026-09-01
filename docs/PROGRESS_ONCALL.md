@@ -39,7 +39,7 @@ system · ⬜ planned.
 |---|---|---|
 | LLM | OpenRouter default; NVIDIA/Gemini adapters | local OpenAI-compatible Qwen-class 8B challenger |
 | STT | Saaras v3 streaming, explicit `codemix` | local Indic STT after live benchmark parity |
-| TTS | Bulbul v2, fixed supported voice (`anushka` default) | CPU Indian-English/Hinglish challenger |
+| TTS | Bulbul v3 quality baseline (`aditya` default); v2 budget challenger | CPU Indian-English/Hinglish challenger |
 | Orchestration | Pipecat 1.7 + Silero VAD + SmartTurn v3 | same contracts; components localize independently |
 | Knowledge | tenant-scoped SQLite FTS5 | measured hybrid retrieval only if needed |
 | Telephony | Vobiz local DID + bidirectional L16 WebSocket | direct SIP/FreeSWITCH only after pilot demand |
@@ -68,14 +68,25 @@ system · ⬜ planned.
   `reasoner.py` (provider-neutral streaming + pre-first-token failover, clause aggregation, speech
   normalization), `vobiz_serializer.py` (L16 protocol + guarded Pipecat frame serializer),
   `voice_pipecat.py` (FastAPI `/vobiz/media` WebSocket service, health, hangup+cost webhook).
-- ✅ `tests/test_voice_core.py` — **12/12 pass** (protocol, sessions, reasoner, tenant isolation +
-  migration, safety-bypass, tenant-scoped history, approval+idempotency).
+- ✅ `tests/test_voice_core.py` — **33/33 pass** (protocol, sessions, sentence streaming,
+  cancellation, Hinglish confirmation, tenant isolation, safety, approval, and gateway secrets).
 - ✅ Dependencies configured: `pipecat-ai[sarvam,silero,local-smart-turn,websocket]==1.7.0` +
   uvicorn in the venv; `.env.example` documents the full config surface. Voice service **boots**
   (`/health` 200). `torch` is **not** required — silero/SmartTurn run on onnxruntime.
 - 🟡 Live Vobiz PSTN call — pending a real DID + `VOBIZ_WEBHOOK_SECRET`/API credentials.
 
 ## Log (newest first)
+
+- **Human-conversation and safety correction (2026-08-23).** The live controller now streams
+  complete spoken sentences before the model finishes, retains one TTS response context for
+  smoother prosody, uses a filler only after actual reasoner delay, and cancels the background
+  response plus its HTTP stream on barge-in. Structured call memory now carries the device,
+  problem, language, completed checks and pending action into every prompt. Model action tags are
+  proposals only: a separate caller yes (including common Hinglish confirmation) is required;
+  no/ambiguous responses never write. Hindi TTS words are requested in Devanagari because
+  Romanized Hindi degrades pronunciation. The optional browser mic demo now has a separate token
+  and can never embed the Vobiz carrier secret. 33/33 voice-core tests and 3/3 brain evals pass;
+  real DID latency, listener preference, concurrency and invoice gates remain unproven.
 
 - **Agent Workbench + customizable toolkit (this session).** New `agent_toolkit.py` — a
   client-configurable action registry (order / ticket / escalation / callback / complaint by

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,8 +37,10 @@ class CallSession:
     ended_monotonic: float | None = None
     ended_reason: str = ""
     generation: int = 0
+    action_sequence: int = 0
     metrics: dict[str, float] = field(default_factory=dict)
     costs: dict[str, float] = field(default_factory=dict)
+    last_instruction: str = ""
 
     def __post_init__(self) -> None:
         self.tenant_id = _bounded(self.tenant_id, 80)
@@ -59,6 +62,81 @@ class CallSession:
 
     def is_current(self, token: int) -> bool:
         return self.ended_monotonic is None and token == self.generation
+
+    def propose_action(self, key: str, fields: dict[str, Any]) -> None:
+        """Remember a model proposal; proposing is never permission to execute it."""
+        self.action_sequence += 1
+        self.pending_action = {
+            "key": _bounded(key, 80),
+            "fields": {str(k)[:80]: _bounded(str(v), 240) for k, v in fields.items()},
+            "proposed_generation": self.generation,
+            "nonce": self.action_sequence,
+        }
+
+    def resolve_pending_action(self, utterance: str) -> tuple[str, dict[str, Any] | None]:
+        """Resolve a proposal only from a later, explicit caller response."""
+        if not self.pending_action:
+            return "none", None
+        lowered = str(utterance).lower()
+        words = set(re.findall(r"[a-z']+", lowered))
+        if "maybe" in words or "not sure" in lowered:
+            return "ambiguous", None
+        negative = bool(words & {"no", "nope", "cancel", "don't", "dont", "stop", "later",
+                                 "nahi", "nahin", "mat", "rehne"})
+        affirmative = bool(words & {"yes", "yeah", "yep", "sure", "confirm", "haan", "han",
+                                    "karo"}) or any(phrase in lowered for phrase in (
+                                        "do it", "go ahead", "please do", "kar do", "proceed"))
+        if negative:
+            action = self.pending_action
+            self.pending_action = None
+            return "declined", action
+        if affirmative:
+            action = self.pending_action
+            self.pending_action = None
+            return "confirmed", action
+        return "ambiguous", None
+
+    def remember_instruction(self, text: str) -> None:
+        self.last_instruction = _bounded(text, 240)
+
+    def observe_caller(self, utterance: str) -> None:
+        """Update durable conversational facts without asking the model to remember them."""
+        lowered = str(utterance).lower()
+        completed = any(term in lowered for term in ("done", "did it", "tried", "cleaned", "checked"))
+        if completed and self.last_instruction and self.last_instruction not in self.completed_checks:
+            self.completed_checks.append(self.last_instruction)
+            self.completed_checks[:] = self.completed_checks[-8:]
+        if re.search(r"[\u0900-\u097f]", str(utterance)):
+            self.language = "hi-IN/en-IN"
+
+    def capture_problem(self, utterance: str) -> bool:
+        """Capture an actual support intent, never ordinary phone-call small talk."""
+        if self.problem:
+            return False
+        value = _bounded(utterance, 240)
+        lowered = value.lower()
+        support_cues = (
+            "printer", "cartridge", "ink", "nozzle", "device", "machine", "error", "code",
+            "not working", "won't", "wont", "issue", "problem", "setup", "configure",
+            "install", "order", "ticket", "callback", "price", "paper", "print",
+        )
+        if not any(cue in lowered for cue in support_cues):
+            return False
+        self.problem = value
+        return True
+
+    def prompt_context(self) -> dict[str, Any]:
+        return {
+            "phase": self.phase,
+            "device_model": self.device_model,
+            "device_family": self.device_family,
+            "problem": self.problem,
+            "language": self.language,
+            "completed_checks": list(self.completed_checks),
+            "pending_action": ({"key": self.pending_action.get("key"),
+                                "fields": dict(self.pending_action.get("fields", {}))}
+                               if self.pending_action else None),
+        }
 
     def close(self, reason: str) -> None:
         if self.ended_monotonic is None:

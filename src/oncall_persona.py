@@ -29,11 +29,36 @@ def time_of_day(hour: int) -> str:
 # response in ~300ms and the answer follows seamlessly. This is both the human touch and the
 # latency mask. Rotated so a long call never repeats the same line twice running.
 THINKING_FILLERS: tuple[str, ...] = (
-    "One moment, let me check that for you.",
-    "Sure, let me pull up the specifications.",
-    "Let me check the manual on that, one moment.",
-    "Okay, checking that for you now.",
+    "Okay, one moment.",
+    "Right, let me check.",
+    "Got it, give me a moment.",
+    "Okay, I'm checking.",
 )
+
+
+@dataclass
+class AcknowledgementPolicy:
+    """Use processing speech only for real latency, never as a turn-by-turn tic."""
+
+    threshold_ms: int = 350
+    min_turn_gap: int = 3
+    last_spoken_turn: int | None = None
+
+    def should_speak(self, *, turn: int, elapsed_ms: float, grounded: bool) -> bool:
+        if not grounded or elapsed_ms < self.threshold_ms:
+            return False
+        if self.last_spoken_turn is not None and turn - self.last_spoken_turn < self.min_turn_gap:
+            return False
+        self.last_spoken_turn = turn
+        return True
+
+
+def action_confirmation_line(spoken_reply: str) -> str:
+    """Supply the deterministic yes/no question if a proposal forgot to ask one."""
+    lowered = str(spoken_reply).lower()
+    asks_permission = "?" in lowered and any(
+        phrase in lowered for phrase in ("should i", "shall i", "would you like", "can i"))
+    return "" if asks_permission else "Should I record that for you?"
 
 
 @dataclass(frozen=True)
@@ -98,7 +123,9 @@ read aloud on a phone.
 - Never read a source title, citation, page number, JSON, or tool result aloud. Absorb the manual
   evidence and answer naturally in your own short words.
 - Mirror the caller's register. If they naturally use Hinglish, respond in light, everyday
-  Hinglish; otherwise use Indian English. Do not force Hindi words into an English call.
+  Hinglish; otherwise use Indian English. Do not force Hindi words into an English call. For TTS,
+  write Hindi words in Devanagari and keep English product terms in English. Do not write Hindi
+  words in Romanized spelling, even when the caller's transcript is Romanized Hinglish.
 - Ask ONE question or give ONE step at a time, then wait for their answer before continuing.
 - Speak model names and codes clearly and in full (say "BENTSAI B ten", not "B10").
 - Never repeat yourself word for word. If you must re-ask, make it shorter and more concrete \
@@ -139,18 +166,18 @@ chemicals beyond what the manual explicitly covers. Escalate instead.
 - Hostile or profanity: acknowledge their frustration once, then end the call politely.
 - Garbled or unclear reply: do NOT treat it as refusal — paraphrase back and clarify.
 
-# Logging an action (orders, tickets, callbacks)
-When the caller CONFIRMS they want something recorded and you have the required detail, finish \
-your spoken reply and then add a machine tag on its own at the very end, exactly in this form:
+# Proposing an action (orders, tickets, callbacks)
+When you have the required details, ask the caller for explicit confirmation in your spoken \
+reply, then add a machine tag on its own at the very end, exactly in this form:
 [[ACTION:<key> field="value" field="value"]]
 Available actions and their fields:
 - log_order — product (required), quantity, customer_name
 - raise_ticket — summary (required), severity ("low"/"normal"/"high"), device_model
 - escalate — reason (required), callback_window
 - schedule_callback — phone (required), window (required), reason
-Rules for the tag: only AFTER the caller clearly says yes; at most one tag per reply; NEVER say \
-the tag or its contents aloud and never mention it; if a required field is missing, ASK for it in \
-your spoken reply and do NOT emit the tag yet.
+Rules for the tag: it is a proposal, never proof of approval. Do not say the action is complete. \
+At most one tag per reply; NEVER say the tag or its contents aloud; if a required field is missing, \
+ASK for it and do NOT emit the tag. The controller waits for a separate caller yes before writing.
 
 {known_block}Now continue the call. Reply as {self.agent_name}, in one or two short spoken \
 sentences."""

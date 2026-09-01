@@ -68,8 +68,8 @@ here in `src/`.
 | **Persona** | `oncall_persona.py` | Identity, speaking rules, the 6-phase call flow, guardrails — rendered as the LLM system prompt. | `DEFAULT_PERSONA.system_prompt(device, caller_name)` |
 | **The brain** | `oncall_engineer.py` | One customer turn = one `handle_turn`. Retrieve-then-converse, safety, memory, actions, evals. | `handle_turn(...)`, `record_order`, `record_agent_action`, `dashboard`, `seed_demo_knowledge`, `run_oncall_evals` |
 | **Voice seam (turn-based)** | `voice_gateway.py` | Sarvam STT / TTS / translate behind one provider boundary (swap for self-hosted later). | `transcribe(audio, language)`, `synthesize(text, language)`, `translate(text, target, source)` |
-| **Call state** | `oncall_session.py` | One mutable state object per tenant/call; bounded capacity and cancellation generations. | `CallSession`, `SessionRegistry` |
-| **Reasoner** | `reasoner.py` | OpenRouter/NVIDIA/Gemini/local streaming behind one contract; clause aggregation. | `ReasonerConfig`, `OpenAICompatibleReasoner`, `ClauseAggregator` |
+| **Call state** | `oncall_session.py` | One mutable state object per tenant/call; facts, completed checks, pending confirmation, bounded capacity and cancellation generations. | `CallSession`, `SessionRegistry` |
+| **Reasoner** | `reasoner.py` | OpenRouter/NVIDIA/Gemini/local streaming behind one contract; sentence streaming and machine-tag isolation. | `ReasonerConfig`, `OpenAICompatibleReasoner`, `SpokenTurnStream` |
 | **Telephony protocol** | `vobiz_serializer.py` | Validated Vobiz L16 start/media/play/checkpoint/clear messages and Pipecat frames. | `VobizProtocol`, `VobizFrameSerializer` |
 | **Voice seam (streaming)** | `voice_pipecat.py` | Vobiz WebSocket, Saaras code-mix, Silero/SmartTurn, controller-first streaming, Bulbul and authoritative hangup. | `build_task()`, `create_app()` |
 
@@ -116,11 +116,14 @@ come from the environment; `provider_status()` reports config without leaking ke
 
 ### `voice_pipecat.py` — the streaming call
 The production real-time loop. `build_task()` assembles
-`Vobiz L16 → Saaras v3 code-mix → SmartTurn → prepare_turn → streaming reasoner → Bulbul v2
-→ Vobiz L16`. Complete clauses enter TTS as they arrive. An interruption invalidates the active
-generation and sends Vobiz `clearAudio`. No database-write tool is exposed to the voice LLM;
-side effects stay on the validated approval path. Each WebSocket owns a `CallSession`, and the
-Vobiz hangup webhook is authoritative. **Run it in its own venv.** A live DID call still requires
+`Vobiz L16 → Saaras v3 code-mix → SmartTurn → prepare_turn → streaming reasoner → Bulbul
+→ Vobiz L16`. Complete sentences enter TTS while later text is still generating, within one
+response context for smooth prosody. A processing acknowledgement is injected only after measured
+LLM delay and never on adjacent turns. An interruption cancels the controller task, closes the
+reasoner stream, invalidates queued output, and sends Vobiz `clearAudio`. A model action tag only
+creates pending state; a separate explicit caller confirmation is required before the validated,
+idempotent write path runs. Each WebSocket owns a `CallSession`, and the Vobiz hangup webhook is
+authoritative. **Run it in its own venv.** A live DID call still requires
 Vobiz and Sarvam credentials.
 
 ### `ai_gateway.py` & `agent_runtime.py` — shared infrastructure *(in the platform)*

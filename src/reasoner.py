@@ -51,7 +51,7 @@ class ReasonerConfig:
             model = {
                 "openrouter": "google/gemini-2.5-flash-lite",
                 "nvidia": "meta/llama-3.1-8b-instruct",
-                "gemini": "gemini-3.5-flash-lite",   # 2.5-flash-lite is retired for new keys (404)
+                "gemini": "gemini-3.5-flash-lite",
                 "local": "Qwen3-8B-AWQ",
             }[name]
         return cls(name, base, os.environ.get(key_name, "").strip(), model[:160])
@@ -71,31 +71,48 @@ class OpenAICompatibleReasoner:
         if not self.config.configured:
             raise ReasonerError(f"{self.config.provider} is not configured")
         loop = asyncio.get_running_loop()
-        # Unbounded by design: a cancelled/barge-in consumer must never leave the producer
-        # thread blocked on a full queue. The request itself is capped at five hundred tokens.
         queue: asyncio.Queue[object] = asyncio.Queue()
         done = object()
+        stop_event = threading.Event()
+        response_holder: dict[str, object | None] = {"response": None}
 
         def produce() -> None:
             try:
-                for token in self._stream_sync(system, user, max_tokens=max_tokens):
+                for token in self._stream_sync(
+                        system, user, max_tokens=max_tokens, stop_event=stop_event,
+                        response_holder=response_holder):
+                    if stop_event.is_set():
+                        break
                     asyncio.run_coroutine_threadsafe(queue.put(token), loop).result()
             except BaseException as exc:  # transported to the owning event loop
-                asyncio.run_coroutine_threadsafe(queue.put(exc), loop).result()
+                if not stop_event.is_set():
+                    asyncio.run_coroutine_threadsafe(queue.put(exc), loop).result()
             finally:
-                asyncio.run_coroutine_threadsafe(queue.put(done), loop).result()
+                if not stop_event.is_set():
+                    asyncio.run_coroutine_threadsafe(queue.put(done), loop).result()
 
         thread = threading.Thread(target=produce, daemon=True, name="oncall-reasoner-stream")
         thread.start()
-        while True:
-            item = await queue.get()
-            if item is done:
-                break
-            if isinstance(item, BaseException):
-                raise ReasonerError(f"{self.config.provider} streaming request failed") from item
-            yield str(item)
+        try:
+            while True:
+                item = await queue.get()
+                if item is done:
+                    break
+                if isinstance(item, BaseException):
+                    raise ReasonerError(f"{self.config.provider} streaming request failed") from item
+                yield str(item)
+        finally:
+            stop_event.set()
+            response = response_holder.get("response")
+            if response is not None:
+                try:
+                    response.close()  # type: ignore[attr-defined]
+                except OSError:
+                    pass
 
-    def _stream_sync(self, system: str, user: str, *, max_tokens: int) -> Iterable[str]:
+    def _stream_sync(self, system: str, user: str, *, max_tokens: int,
+                     stop_event: threading.Event | None = None,
+                     response_holder: dict[str, object | None] | None = None) -> Iterable[str]:
         payload = json.dumps({
             "model": self.config.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -115,7 +132,11 @@ class OpenAICompatibleReasoner:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.config.timeout_seconds) as response:
+                if response_holder is not None:
+                    response_holder["response"] = response
                 for raw in response:
+                    if stop_event is not None and stop_event.is_set():
+                        return
                     line = raw.decode("utf-8", "replace").strip()
                     if not line.startswith("data:"):
                         continue
@@ -127,7 +148,12 @@ class OpenAICompatibleReasoner:
                     if token:
                         yield str(token)
         except (OSError, urllib.error.HTTPError, json.JSONDecodeError) as exc:
+            if stop_event is not None and stop_event.is_set():
+                return
             raise ReasonerError("reasoner transport or response error") from exc
+        finally:
+            if response_holder is not None:
+                response_holder["response"] = None
 
 
 def configured_reasoners_from_env() -> list[ReasonerConfig]:
@@ -209,12 +235,69 @@ class ClauseAggregator:
         return [tail] if tail else []
 
 
+class SpokenTurnStream:
+    """Turn model deltas into natural spoken sentences without leaking control tags.
+
+    Complete sentences are released as soon as the model finishes them.  An opening ``[[``
+    starts the machine-only suffix, which is retained for validation at ``finish`` and never
+    reaches TTS.  The prompt contract requires action tags to be the final output suffix.
+    """
+
+    _SENTENCE = re.compile(r"(?<=[.!?])(?:\s+|$)")
+
+    def __init__(self, *, min_chars: int = 12, max_chars: int = 180):
+        self.min_chars = max(1, int(min_chars))
+        self.max_chars = max(self.min_chars, int(max_chars))
+        self._raw = ""
+        self._spoken_buffer = ""
+        self._visible_consumed = 0
+
+    def feed(self, text: str) -> list[str]:
+        self._raw += str(text or "")
+        marker = self._raw.find("[[")
+        visible_end = marker if marker >= 0 else len(self._raw)
+        if visible_end > self._visible_consumed:
+            self._spoken_buffer += self._raw[self._visible_consumed:visible_end]
+            self._visible_consumed = visible_end
+        return self._drain(allow_tail=False)
+
+    def _drain(self, *, allow_tail: bool) -> list[str]:
+        out: list[str] = []
+        while self._spoken_buffer:
+            match = self._SENTENCE.search(self._spoken_buffer)
+            cut = match.end() if match and match.end() >= self.min_chars else None
+            if cut is None and len(self._spoken_buffer) >= self.max_chars:
+                cut = self._spoken_buffer.rfind(" ", self.min_chars, self.max_chars + 1)
+                if cut < self.min_chars:
+                    cut = self.max_chars
+            if cut is None:
+                break
+            sentence = normalize_for_speech(self._spoken_buffer[:cut])
+            self._spoken_buffer = self._spoken_buffer[cut:].lstrip()
+            if sentence:
+                out.append(sentence)
+        if allow_tail:
+            tail = normalize_for_speech(self._spoken_buffer)
+            self._spoken_buffer = ""
+            if tail:
+                out.append(tail)
+        return out
+
+    def finish(self) -> tuple[list[str], list[dict]]:
+        clean, actions = extract_actions(self._raw)
+        marker = clean.find("[[")
+        visible_end = marker if marker >= 0 else len(clean)
+        if visible_end > self._visible_consumed:
+            self._spoken_buffer += clean[self._visible_consumed:visible_end]
+            self._visible_consumed = visible_end
+        return self._drain(allow_tail=True), actions
+
+
 # The agent asks for an action by ending its reply with a machine tag the caller never hears:
 #   [[ACTION:log_order product="B10 black ink" quantity="2"]]
-# The controller extracts these, strips them from the spoken text, and runs them through the
-# toolkit (which validates + approval-gates). The tag is emitted ONLY after the caller confirms,
-# so its presence IS the caller's yes. Kept deliberately simple (no tool-calling API needed):
-# plain streamed text, a strict regex, and the toolkit as the real gate.
+# The controller strips the tag from speech and stores it as a proposal. Only a separate explicit
+# caller confirmation can run the validated, approval-gated toolkit write. Kept deliberately
+# provider-neutral: plain streamed text, a strict parser, and the toolkit as the real gate.
 _ACTION_TAG = re.compile(r"\[\[\s*ACTION\s*:\s*([a-zA-Z0-9_]+)\s*(.*?)\]\]", re.DOTALL)
 _ACTION_FIELD = re.compile(r'([a-zA-Z0-9_]+)\s*=\s*"([^"]*)"')
 
@@ -223,8 +306,8 @@ def extract_actions(text: str) -> tuple[str, list[dict]]:
     """Pull any [[ACTION:...]] tags out of a reply.
 
     Returns (clean_text_without_tags, [{"key": str, "fields": {name: value}}, ...]). The clean
-    text is what gets spoken; the actions are what the agent wants logged. A malformed tag simply
-    yields no fields and is still removed from the spoken text, so a caller never hears one.
+    text is what gets spoken; the actions are proposals awaiting caller confirmation. A malformed
+    tag yields no fields and is still removed from spoken text, so a caller never hears one.
     """
     actions: list[dict] = []
     for match in _ACTION_TAG.finditer(str(text)):
