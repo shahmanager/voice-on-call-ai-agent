@@ -6,6 +6,10 @@ Implement `docs/PRD_GEMINI_LIVE_HYBRID.md` incrementally. Deliver first real Vob
 Vobiz call, then grounded tools, context cost controls, and optional OpenRouter-compatible task
 delegation. Preserve all working cascade behaviour and existing uncommitted changes.
 
+Phase 1 stops at production-ready voice support backed by multimodal KB. Vantage tool API/client,
+orders, tickets, callbacks and dashboard integration are Phase 2. Keep their interface documented;
+do not implement them in Phase 1.
+
 Do not redesign the repository. Do not train models. Do not add realtime voice providers beyond
 Gemini; existing OpenAI-compatible text providers remain permitted for hidden tasks.
 
@@ -37,7 +41,7 @@ and document that evidence before changing direction.
 - Tests first for each behavioural unit.
 - One milestone per coherent change; never mix broad refactor with provider wiring.
 - Reuse current Vobiz authentication, session registry, voice controller logic, and KB.
-- Replace in-process Vantage action path with `VantageToolClient`.
+- Do not call the in-process Vantage action path. Leave business tools disabled in Phase 1.
 - Additive changes only until Gemini wins acceptance tests.
 - Keep secrets in environment. Never log audio, API keys, full phone numbers or tool credentials.
 - Bind `tenant_id`, `call_id`, actor and permissions from authenticated server state.
@@ -165,7 +169,12 @@ Test English, Hindi/Hinglish, partial transcripts and false positives. If Gemini
 final arrives too late for safety target, test a tiny local phrase detector; do not add full ASR
 without measured need.
 
-## Step 5 — grounded tool dispatcher
+## Step 5 — multimodal KB
+
+Implement `docs/PRD_MULTIMODAL_KB.md` and `docs/WORKER_MULTIMODAL_KB.md` before grounded voice
+acceptance. Ingest real product manuals, extract visual facts, and pass retrieval evaluations.
+
+## Step 6 — grounded voice-tool dispatcher
 
 Create `src/grounded_tools.py`. Define an allowlist and one dispatcher. Do not place DB writes in
 Gemini callbacks.
@@ -176,19 +185,16 @@ Dispatcher algorithm:
 2. Replace caller-supplied tenancy/identity fields with trusted call context.
 3. Normalize exact entity strings without guessing missing values.
 4. Route read tools directly.
-5. Route write proposals to `CallSession.pending_action` and return confirmation request.
-6. On later explicit confirmation, resubmit Vantage's confirmation challenge through
-   `VantageToolClient`.
-7. Reuse the same idempotency key derived from call, action nonce and normalized payload.
-8. Require Vantage receipt before returning success; keep only call-scoped reference locally.
-9. Return compact JSON with validated machine facts plus short `speakable_summary`.
+5. Expose only voice-owned read tools in Phase 1: KB search and grounded diagnosis.
+6. Reject/disable Vantage-owned tool names explicitly; never simulate business success.
+7. Return compact JSON with validated evidence plus short `speakable_summary`.
 
 Technical responses must call `search_printer_knowledge` or `diagnose_printer`. System instruction
 states this clearly. Audit output transcription against citations in tests. If Gemini repeatedly
 bypasses tool use, do not add another conversational model; route substantive printer turns
 through a forced diagnostic function or return to cascade for that tenant.
 
-## Step 6 — context state and native session management
+## Step 7 — context state and native session management
 
 Extend `CallSession` carefully or add composition; do not turn it into provider SDK storage.
 
@@ -204,7 +210,7 @@ Track:
 Enable Gemini context compression and session resumption. Test `GoAway`, reconnect and stale
 handles. Resumption must never repeat a tool response or greeting.
 
-## Step 7 — feature-flagged text checkpoint
+## Step 8 — feature-flagged text checkpoint
 
 Create `src/context_checkpoint.py` with:
 
@@ -233,7 +239,7 @@ fresh session. Native resumption remains for connection rollover.
 Tests must prove pending actions, confirmations, completed checks and exact identifiers survive;
 old audio context does not.
 
-## Step 8 — OpenRouter-compatible diagnostic task
+## Step 9 — OpenRouter-compatible diagnostic task
 
 Do not add another text model to ordinary conversation or basic tool selection. Reuse
 `src/reasoner.py`; select provider/model through configuration.
@@ -252,16 +258,16 @@ Start shadow-only. Store comparison, latency and estimated cost. Enable caller-f
 only if evaluation proves value. OpenRouter is pilot default; provider/model must remain
 OpenAI-compatible and configurable. Do not hardcode one model slug.
 
-## Step 9 — prompts
+## Step 10 — prompts
 
 Derive system instruction from `oncall_persona.DEFAULT_PERSONA`; avoid copy-pasted second persona.
 Add S2S-specific appendix covering brevity, turn-taking, tool rules, grounding and interruption.
 
 Keep prompt below measured token budget. Include 10–15 high-value examples, not 50 duplicated
 conversations. Examples must cover Hinglish, clarification, unsuccessful check, interruption,
-order lookup, confirmed write, KB miss and escalation.
+image-derived UI guidance, KB miss and honest escalation. Vantage tool examples belong to Phase 2.
 
-## Step 10 — tests
+## Step 11 — tests
 
 Required unit tests:
 
@@ -271,9 +277,9 @@ Required unit tests:
 - Interruption invalidates stale audio/tool output.
 - Tool schema rejection and trusted-context binding.
 - Read-only execution.
-- Write requires later explicit confirmation.
-- Retry cannot duplicate write.
 - KB miss cannot produce technical instruction.
+- Image-dependent question retrieves reviewed visual evidence.
+- Disabled Vantage tools cannot claim success.
 - Checkpoint round-trip preserves exact state.
 - Fresh checkpoint session never greets again.
 - Resumption never repeats function response.
@@ -289,22 +295,23 @@ Required integration/soak tests:
 - Forced Gemini disconnect and `GoAway`.
 - 5/10/20/40-minute cost A/B: native compression vs text checkpoint.
 
-Never call real tools that create tickets/orders from automated tests; use isolated DB and fakes.
+Keep existing legacy write-path regression tests green, but do not add Vantage calls to Phase-1
+integration tests.
 
-## Step 11 — observability
+## Step 12 — observability
 
 Emit structured events keyed by hashed/opaque tenant and call IDs:
 
 - Vobiz start/hangup.
 - Gemini setup/first input/first audio/turn complete/interrupted/error/GoAway.
-- Tool requested/validated/confirmation/executed/receipt.
+- Voice-owned tool requested/validated/completed.
 - Context compressed/checkpoint started/swapped/failed.
 - Delegated diagnosis started/completed/rejected, including provider/model.
 - Usage and calculated INR cost by provider/category.
 
 Never log raw audio. Redact phone, order, ticket and customer identifiers.
 
-## Step 12 — documentation and completion report
+## Step 13 — documentation and completion report
 
 Update README, architecture, runbook and progress only after behaviour exists. Label accurately:
 
@@ -332,9 +339,10 @@ Work complete only when:
 2. Real Vobiz/Gemini call works both directions.
 3. Caller can interrupt agent without stale audio continuing.
 4. Grounded printer case finishes successfully.
-5. Order lookup and confirmed ticket work through existing controlled write path.
-6. No duplicate action under retry/reconnect test.
-7. Native compression/resumption work.
-8. Text checkpoint A/B produces measured result; it may remain disabled if it does not win.
-9. Delegated task reasoner remains shadow or is enabled based on evidence, not assumption.
-10. Three-call isolation and cost telemetry pass.
+5. Multimodal KB retrieval and exactness gates pass.
+6. Vantage-owned tools remain disabled and never simulate success.
+7. Voice service has no new Vantage import/process/DB dependency.
+8. Native compression/resumption work.
+9. Text checkpoint A/B produces measured result; it may remain disabled if it does not win.
+10. Delegated task reasoner remains shadow or is enabled based on evidence, not assumption.
+11. Three-call isolation and cost telemetry pass.

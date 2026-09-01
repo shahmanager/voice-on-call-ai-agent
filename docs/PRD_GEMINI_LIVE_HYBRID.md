@@ -1,9 +1,13 @@
 # PRD — Gemini Live Grounded Hybrid Voice Agent
 
 Status: implementation-ready  
-Pilot scope: inbound Indian-English/Hinglish printer support and operations calls  
-Primary user: customer calling Bright Office Products for configuration, diagnosis, order status,
-service tickets, or callbacks
+Pilot scope: inbound Indian-English/Hinglish printer support calls  
+Primary user: customer calling Bright Office Products for printer configuration and diagnosis.
+Order status, service tickets and callbacks are Phase-2 journeys.
+
+Phase-1 correction: production-ready voice support and multimodal KB come first. Vantage order,
+ticket, callback, and dashboard APIs are Phase 2 and must not block the voice pilot. Phase 1 may
+describe escalation but cannot claim a Vantage action succeeded.
 
 ## 1. Outcome
 
@@ -43,9 +47,10 @@ Gemini is a replaceable realtime conversation provider.
 5. Diagnostic backend retrieves tenant/device-scoped manual evidence and returns one next step.
 6. Shubh explains that step naturally, then waits.
 7. Call state records completed check and observation.
-8. Agent either continues, creates a confirmed ticket, or closes.
+8. Agent either continues, explains the human escalation path, or closes. It does not claim a
+   ticket was created in Phase 1.
 
-### 3.2 Order status
+### 3.2 Order status — Phase 2
 
 1. Shubh asks for one missing identifier at a time.
 2. Gemini calls `get_order_status`.
@@ -53,7 +58,7 @@ Gemini is a replaceable realtime conversation provider.
 4. Shubh speaks exact status conversationally.
 5. No write confirmation required.
 
-### 3.3 Ticket or callback
+### 3.3 Ticket or callback — Phase 2
 
 1. Gemini gathers required fields.
 2. Gemini summarizes proposed action.
@@ -91,7 +96,7 @@ GeminiLiveLLMService
 VoiceToolDispatcher
    ├── search_printer_knowledge  ── voice-owned SQLite FTS5
    ├── diagnose_printer          ── KB + OpenRouter-compatible reasoner
-   └── VantageToolClient         ── authenticated HTTP
+   └── VantageToolClient         ── authenticated HTTP (Phase 2, deferred)
           ├── get_order_status
           ├── create_service_ticket
           └── schedule_callback
@@ -122,7 +127,8 @@ CallSession + ContextCheckpoint
 
 - `src/gemini_live.py`: Gemini S2S configuration and event adapter.
 - `src/grounded_tools.py`: voice-owned KB/diagnostic tool schemas and dispatcher.
-- `src/vantage_tool_client.py`: typed, authenticated client for Vantage's remote tool API.
+- `src/vantage_tool_client.py`: Phase-2 typed client for Vantage's remote tool API; do not build
+  before Phase-1 voice/KB acceptance.
 - `src/context_checkpoint.py`: checkpoint schema, trigger policy, fresh-session handover.
 - Tests in `tests/test_gemini_live_core.py`; extend integration coverage where existing fixtures fit.
 
@@ -156,6 +162,8 @@ Do not duplicate Vobiz/session code. Do not import or copy Vantage runtime modul
 - Checkpoints mark only audio Vobiz confirms; never infer playback completion from generation.
 
 ### 5.4 Tool call
+
+Phase 1 implements steps 1–4 and 9 for voice-owned KB/diagnostic tools. Steps 5–8 are Phase 2.
 
 1. Receive Gemini function call.
 2. Map only allowlisted name and typed arguments.
@@ -192,20 +200,20 @@ Output: assessment, one next safe step, confidence, citations, escalation flag.
 Side effect: none.  
 Rule: unsupported conclusion forbidden; empty retrieval means clarify/escalate.
 
-### `get_order_status`
+### `get_order_status` — Phase 2
 
 Input: order ID or verified caller phone.  
 Output: authoritative order state and relevant dates.  
 Side effect: none.
 
-### `create_service_ticket`
+### `create_service_ticket` — Phase 2
 
 Input: device, issue summary, caller details, requested visit window.  
 Output before confirmation: `confirmation_required`.  
 Output after confirmation: receipt/ticket ID.  
 Side effect: yes; execute exactly once.
 
-### `schedule_callback`
+### `schedule_callback` — Phase 2
 
 Input: verified phone and requested window.  
 Output before confirmation: `confirmation_required`.  
@@ -344,17 +352,24 @@ Exit: reproducible baseline and clean test evidence.
 
 Exit: ten-minute real DID call with stable bidirectional audio and interruption.
 
-### Milestone 2 — grounded tools and state
+### Milestone 2 — multimodal production KB
 
-- Register five tools through one dispatcher.
-- Reuse KB and action gates.
+- Implement `docs/PRD_MULTIMODAL_KB.md` for DOCX text, screenshots, diagrams and parts.
+- Ingest one or two real manuals first; build image-derived UI/part/procedure records.
+- Add hybrid retrieval and a gold retrieval/answer evaluation set.
+
+Exit: image-dependent and text-dependent questions return correct grounded evidence.
+
+### Milestone 3 — grounded voice and state
+
+- Register voice-owned KB and diagnostic tools through one dispatcher.
 - Bind calls to `CallSession`.
-- Store transcripts, citations and receipts.
+- Store transcripts and citations.
 - Enforce danger route before Gemini.
 
-Exit: one real troubleshooting call, one order lookup, one confirmed ticket; no unsupported steps.
+Exit: one real troubleshooting call across text and image-derived evidence; no unsupported steps.
 
-### Milestone 3 — context cost control
+### Milestone 4 — context cost control
 
 - Enable native compression/resumption.
 - Add usage telemetry.
@@ -363,7 +378,7 @@ Exit: one real troubleshooting call, one order lookup, one confirmed ticket; no 
 
 Exit: measured cost curve and continuity result for 5-, 10-, 20-, 40-minute calls.
 
-### Milestone 4 — OpenRouter-compatible task reasoner
+### Milestone 5 — OpenRouter-compatible task reasoner
 
 - Wrap existing reasoner as `diagnose_printer` backend; keep model configurable.
 - Retrieve first; send compact evidence only.
@@ -372,7 +387,7 @@ Exit: measured cost curve and continuity result for 5-, 10-, 20-, 40-minute call
 
 Exit: release set passes and p95 added diagnosis latency remains acceptable with acknowledgement.
 
-### Milestone 5 — pilot
+### Milestone 6 — voice-support pilot
 
 - Three-call concurrency soak.
 - Blind listening test.
@@ -380,6 +395,12 @@ Exit: release set passes and p95 added diagnosis latency remains acceptable with
 - Roll out to limited DID hours with human escalation.
 
 Exit: acceptance gates met and rollback exercised.
+
+### Phase 2 — Vantage tools
+
+- Implement `docs/VANTAGE_TOOL_CONTRACT.md` only after voice-support pilot passes.
+- Add order lookup, confirmed tickets/callbacks, and dashboard integration over remote API.
+- Never reintroduce imports, shared process state, or direct Vantage DB writes.
 
 ## 12. Provider-neutral boundary
 

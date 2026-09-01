@@ -51,10 +51,12 @@ system · ⬜ planned.
 | **P0** | Roadmap + lock specs (this file + SPEC) | ✅ done |
 | **P1** | Brain on a **real LLM** (OpenRouter): grounded, cited, fast, resilient | ✅ done |
 | **P2** | **Demoable in browser**: `app.py` oncall routes + `static/oncall.html` Call Simulator | ✅ done |
-| **P3** | Ingest **real manuals** (client files) + hybrid KB (sqlite-vec) + response/TTS cache | ⬜ |
+| **P3** | Multimodal DOCX KB: Docling + OCR/vision records + evaluated FTS5/dense retrieval | ⬜ |
 | **P4a** | **Real voice loop via API**: `voice_gateway` (Sarvam STT/TTS) + `/voice-turn` + browser mic → play reply | ✅ done (server-side tested; browser mic wired) |
 | **P4b** | Vobiz serializer/server + per-call state + Saaras code-mix + controller-first clause streaming + Bulbul + barge-in | ✅ implemented; live DID call pending credentials |
+| **P4c** | Gemini 3.1 Live S2S + hybrid text checkpoints + grounded multimodal evidence | ⬜ planned on `codex/s2s-gemini-live` |
 | **P5** | **Production hardening**: evals, load test, failover, deploy runbook | ⬜ |
+| **P6** | Remote Vantage business-tool API/client | ⬜ Phase 2; deferred until voice-support pilot passes |
 
 ## Current state (built so far)
 

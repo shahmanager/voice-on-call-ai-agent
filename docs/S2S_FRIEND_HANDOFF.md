@@ -5,6 +5,9 @@ Base: `origin/master` at `7eab409`
 Design record: `docs/PRD_GEMINI_LIVE_HYBRID.md`  
 Detailed build instructions: `docs/WORKER_GEMINI_LIVE_HYBRID.md`
 
+Phase 1 = production voice support + multimodal KB. Vantage business tools are Phase 2 and
+deferred. Do not build `VantageToolClient` before Phase-1 acceptance.
+
 ## 1. Final decision
 
 Build one short realtime path:
@@ -33,7 +36,7 @@ Voice-owned controller boundary
   ├── tenant-scoped KB search
   ├── OpenRouter-compatible diagnostic task
   ├── text checkpoint manager
-  └── VantageToolClient ──HTTP──► Vantage business tools
+  └── Phase-2 seam ──HTTP──► Vantage business tools (deferred)
           │
           ▼
 Gemini speaks compact approved result
@@ -196,9 +199,13 @@ Add:
 
 - `src/gemini_live.py` — narrow Gemini/Pipecat adapter and typed events.
 - `src/grounded_tools.py` — allowlisted tool schemas and dispatcher.
-- `src/vantage_tool_client.py` — authenticated remote Vantage tool client.
 - `src/context_checkpoint.py` — versioned checkpoint and warm/swap policy.
+- `src/multimodal_ingest.py` — DOCX/layout/image ingestion.
+- `src/visual_enrichment.py` — OCR + structured vision descriptions.
+- `src/hybrid_retrieval.py` — FTS5/dense fusion and evidence packets.
 - `tests/test_gemini_live_core.py` — offline fake-provider tests.
+
+Phase 2 adds `src/vantage_tool_client.py`.
 
 Do not duplicate app server, Vobiz serializer, session registry, persona, or KB. Do not copy
 Vantage `agent_runtime.py`/`ai_gateway.py`, business tables, dashboard, or RBAC into voice repo.
@@ -239,16 +246,24 @@ the cause. Mutable facts remain DB/tools, not KB prose or model weights.
 
 Exit: natural two-way call; no production tools.
 
-### Slice 2 — grounding and tools
+### Slice 2 — multimodal KB
+
+- Implement `docs/PRD_MULTIMODAL_KB.md`.
+- Ingest real manuals and extracted visual assets.
+- Build gold questions, including image-dependent questions.
+- Prove hybrid retrieval before connecting answers to voice.
+
+Exit: retrieval evidence is correct and traceable to section/page/image.
+
+### Slice 3 — grounded voice
 
 - Add `GroundedToolDispatcher`.
-- Reuse KB, call state, confirmation, idempotency, receipts.
-- Ingest minimum real KB.
-- Prove one diagnosis, order lookup, confirmed ticket.
+- Reuse KB and call state.
+- Prove configuration and diagnosis calls using text and visual-derived evidence.
 
 Exit: zero unsupported instructions in release set.
 
-### Slice 3 — memory and cost
+### Slice 4 — memory and cost
 
 - Enable native compression/resumption.
 - Store transcripts and exact call state.
@@ -258,7 +273,7 @@ Exit: zero unsupported instructions in release set.
 
 Exit: measured threshold and continuity verdict.
 
-### Slice 4 — delegated tasks
+### Slice 5 — delegated tasks
 
 - Add OpenRouter-compatible diagnosis/summarization through `reasoner.py`.
 - Shadow first.
@@ -266,12 +281,17 @@ Exit: measured threshold and continuity verdict.
 
 Exit: model choice documented with evaluation results.
 
-### Slice 5 — pilot hardening
+### Slice 6 — pilot hardening
 
 - Three concurrent calls.
 - 60-minute soak.
 - Blind listening test against cascade.
 - Invoice reconciliation and rollback drill.
+
+### Phase 2 — Vantage tools
+
+- Implement remote contract after support pilot.
+- Add order/ticket/callback workflows without changing voice/KB ownership.
 
 ## 8. Environment additions
 
@@ -315,8 +335,9 @@ Keep cascade default until live gates pass. Never silently switch voice provider
 5. Build fake-provider audio/event tests.
 6. Implement Slice 1 only.
 7. Obtain real Vobiz DID and Gemini key.
-8. Ingest minimum real KB while transport work proceeds.
+8. Build multimodal KB while transport work proceeds.
 9. Do not begin checkpoint/delegation work before first live S2S call.
+10. Do not implement Vantage API/client during Phase 1.
 
 ## 11. External references
 

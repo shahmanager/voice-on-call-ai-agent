@@ -13,6 +13,8 @@ agent with hard safety guardrails.
 The Gemini 3.1 Live S2S branch handoff starts at
 [`docs/S2S_FRIEND_HANDOFF.md`](docs/S2S_FRIEND_HANDOFF.md). It explains what to reuse, what to add,
 latency expectations, hybrid text memory, OpenRouter-compatible task delegation, and KB timing.
+Multimodal manual ingestion is specified in
+[`docs/PRD_MULTIMODAL_KB.md`](docs/PRD_MULTIMODAL_KB.md).
 
 ---
 
