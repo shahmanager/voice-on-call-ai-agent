@@ -5,8 +5,10 @@ Base: `origin/master` at `7eab409`
 Design record: `docs/PRD_GEMINI_LIVE_HYBRID.md`  
 Detailed build instructions: `docs/WORKER_GEMINI_LIVE_HYBRID.md`
 
-Phase 1 = production voice support + multimodal KB. Vantage business tools are Phase 2 and
-deferred. Do not build `VantageToolClient` before Phase-1 acceptance.
+Phase 1 = production voice support wired to a prepared multimodal KB. The project owner prepares
+and publishes the KB separately; the S2S implementer only consumes its stable evidence interface.
+Vantage business tools are Phase 2 and deferred. Do not build `VantageToolClient` or the KB
+ingestion pipeline before Phase-1 acceptance.
 
 ## 1. Final decision
 
@@ -107,18 +109,19 @@ require explicit policy, consent, access control, and retention.
 **Session resumption** reconnects Gemini after provider WebSocket rollover while preserving context.
 Use for reliability. It does not reset context cost.
 
-**Fresh-session text checkpoint** starts a new Gemini session with compact text state and no old
-audio context. Use for cost control only after A/B testing.
+**Fresh-session text handover** starts a new Gemini session with compact text state and no old
+audio history. This is the only strict text-history design: transcription does not replace the raw
+audio retained inside an existing Live session.
 
-Safe checkpoint sequence:
+Safe handover sequence:
 
 ```text
-turn complete
+turn complete + final input/output transcripts captured
 → no tool running / no queued audio
 → snapshot exact application state
-→ summarize older free text through configured OpenRouter-compatible reasoner
+→ update bounded text summary deterministically or through configured reasoner
 → open fresh Gemini session
-→ inject persona + exact state + summary + last two turns
+→ inject persona + exact state + tool receipts + summary + last two to four text turns
 → wait for setup complete
 → atomically switch inbound audio
 → close old session
@@ -128,9 +131,14 @@ Initial settings:
 
 - Native Gemini context compression: enabled.
 - Native session resumption: enabled.
-- Fresh text checkpoint: feature flag off until direct call works.
-- First A/B threshold: 8 completed turns or about 18,000 estimated context tokens.
-- Enable by default only if long-call cost falls ≥15% without continuity regression.
+- Target context mode: `text_only_strict`, rotating to a fresh session after every completed turn.
+- First prove one stable direct call with `native`, then enable strict rotation behind the flag.
+- Warm/setup the replacement connection while the caller hears the completed response; buffer only
+  the minimum inbound audio required during the atomic swap.
+- If strict rotation adds more than 150 ms p95 or harms voice/persona continuity, use
+  `text_first_bounded`: retain at most two acoustic turns, then rotate. Record this as a measured
+  compromise, not as text-only history.
+- Session resumption is reliability-only and must never be used for a cost-reset handover.
 
 ## 4. OpenRouter-compatible task delegation
 
@@ -200,40 +208,34 @@ Add:
 - `src/gemini_live.py` — narrow Gemini/Pipecat adapter and typed events.
 - `src/grounded_tools.py` — allowlisted tool schemas and dispatcher.
 - `src/context_checkpoint.py` — versioned checkpoint and warm/swap policy.
-- `src/multimodal_ingest.py` — DOCX/layout/image ingestion.
-- `src/visual_enrichment.py` — OCR + structured vision descriptions.
-- `src/hybrid_retrieval.py` — FTS5/dense fusion and evidence packets.
 - `tests/test_gemini_live_core.py` — offline fake-provider tests.
+
+Prepared by the project owner; consume but do not implement in this handoff:
+
+- versioned manual artifacts and approved visual records;
+- `KnowledgeProvider.search(...)` / `search_printer_knowledge` evidence contract;
+- retrieval evaluation results and representative grounded test cases.
 
 Phase 2 adds `src/vantage_tool_client.py`.
 
 Do not duplicate app server, Vobiz serializer, session registry, persona, or KB. Do not copy
 Vantage `agent_runtime.py`/`ai_gateway.py`, business tables, dashboard, or RBAC into voice repo.
 
-## 6. KB: do part now, rest later
+## 6. KB dependency: prepared by project owner
 
-Grounded voice quality cannot be validated with dummy knowledge. Ingest a **minimum real corpus now**:
+Grounded voice quality cannot be validated with dummy knowledge. The project owner will prepare a
+minimum real corpus containing:
 
 - One or two highest-call-volume printer manuals.
 - Error-code table.
 - Cartridge/ink compatibility list.
 - Approved troubleshooting SOP.
 - Escalation rules and service coverage.
-- Sanitized sample order/ticket records for tool tests.
 
-Prepare as UTF-8 `.txt` or `.md`, grouped by tenant and device family. Keep originals outside DB and
-track source title/version/date. Run 30–50 real support questions and inspect retrieved passages.
-
-Defer:
-
-- Entire company archive.
-- OCR pipeline automation.
-- Vector DB.
-- Training/fine-tuning on manuals.
-- Customer-specific PII imports.
-
-FTS5 already exists. Add hybrid/vector retrieval only when logged misses show lexical retrieval is
-the cause. Mutable facts remain DB/tools, not KB prose or model weights.
+The friend/implementer must not parse DOCX, run OCR/VLM enrichment, choose MinerU versus Docling,
+build embeddings, or curate answers. Their job is to integrate the prepared evidence contract,
+fail closed on a KB miss, and prove that evidence reaches Gemini compactly. Mutable facts remain
+DB/tools, not KB prose or model weights.
 
 ## 7. Implementation order
 
@@ -246,12 +248,12 @@ the cause. Mutable facts remain DB/tools, not KB prose or model weights.
 
 Exit: natural two-way call; no production tools.
 
-### Slice 2 — multimodal KB
+### Slice 2 — prepared KB integration
 
-- Implement `docs/PRD_MULTIMODAL_KB.md`.
-- Ingest real manuals and extracted visual assets.
-- Build gold questions, including image-dependent questions.
-- Prove hybrid retrieval before connecting answers to voice.
+- Consume the prepared `KnowledgeProvider`/evidence packet contract.
+- Add fake-provider contract tests before the real corpus is available.
+- Run the owner-supplied grounded questions, including image-dependent questions.
+- Fail closed and ask a clarification/escalate when evidence is absent.
 
 Exit: retrieval evidence is correct and traceable to section/page/image.
 
@@ -268,8 +270,8 @@ Exit: zero unsupported instructions in release set.
 - Enable native compression/resumption.
 - Store transcripts and exact call state.
 - Add cost/usage telemetry.
-- Implement feature-flagged text checkpoint.
-- Run 5/10/20/40-minute A/B.
+- Implement `text_only_strict` fresh-session handover after every completed turn.
+- Run 5/10/20/40-minute A/B against native and two-turn bounded modes.
 
 Exit: measured threshold and continuity verdict.
 
@@ -305,9 +307,9 @@ GEMINI_CONTEXT_COMPRESSION=1
 GEMINI_SESSION_RESUMPTION=1
 GEMINI_INPUT_TRANSCRIPTION=1
 GEMINI_OUTPUT_TRANSCRIPTION=1
-ONCALL_TEXT_CHECKPOINTS=0
-ONCALL_CHECKPOINT_TURNS=8
-ONCALL_CHECKPOINT_ESTIMATED_TOKENS=18000
+ONCALL_CONTEXT_MODE=native          # native | text_only_strict | text_first_bounded
+ONCALL_CONTEXT_TEXT_TURNS=4
+ONCALL_CONTEXT_MAX_AUDIO_TURNS=2
 ONCALL_TASK_REASONER_PROVIDER=openrouter
 ONCALL_TASK_REASONER_MODEL=
 ```
@@ -335,8 +337,8 @@ Keep cascade default until live gates pass. Never silently switch voice provider
 5. Build fake-provider audio/event tests.
 6. Implement Slice 1 only.
 7. Obtain real Vobiz DID and Gemini key.
-8. Build multimodal KB while transport work proceeds.
-9. Do not begin checkpoint/delegation work before first live S2S call.
+8. Integrate the prepared KB contract; do not build its ingestion pipeline.
+9. After the first live S2S call, implement strict fresh-session text handover and benchmark it.
 10. Do not implement Vantage API/client during Phase 1.
 
 ## 11. External references

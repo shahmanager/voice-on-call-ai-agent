@@ -6,9 +6,10 @@ Implement `docs/PRD_GEMINI_LIVE_HYBRID.md` incrementally. Deliver first real Vob
 Vobiz call, then grounded tools, context cost controls, and optional OpenRouter-compatible task
 delegation. Preserve all working cascade behaviour and existing uncommitted changes.
 
-Phase 1 stops at production-ready voice support backed by multimodal KB. Vantage tool API/client,
-orders, tickets, callbacks and dashboard integration are Phase 2. Keep their interface documented;
-do not implement them in Phase 1.
+Phase 1 stops at production-ready voice support backed by a project-owner-prepared multimodal KB.
+Consume its evidence interface; do not implement document ingestion, OCR/VLM enrichment, indexing,
+or KB curation. Vantage tool API/client, orders, tickets, callbacks and dashboard integration are
+Phase 2. Keep their interface documented; do not implement them in Phase 1.
 
 Do not redesign the repository. Do not train models. Do not add realtime voice providers beyond
 Gemini; existing OpenAI-compatible text providers remain permitted for hidden tasks.
@@ -82,9 +83,9 @@ GEMINI_CONTEXT_TARGET_TOKENS=8000
 GEMINI_SESSION_RESUMPTION=1
 GEMINI_INPUT_TRANSCRIPTION=1
 GEMINI_OUTPUT_TRANSCRIPTION=1
-ONCALL_TEXT_CHECKPOINTS=0
-ONCALL_CHECKPOINT_TURNS=8
-ONCALL_CHECKPOINT_ESTIMATED_TOKENS=18000
+ONCALL_CONTEXT_MODE=native          # native | text_only_strict | text_first_bounded
+ONCALL_CONTEXT_TEXT_TURNS=4
+ONCALL_CONTEXT_MAX_AUDIO_TURNS=2
 ONCALL_TASK_REASONER_PROVIDER=openrouter
 ONCALL_TASK_REASONER_MODEL=
 ```
@@ -169,10 +170,12 @@ Test English, Hindi/Hinglish, partial transcripts and false positives. If Gemini
 final arrives too late for safety target, test a tiny local phrase detector; do not add full ASR
 without measured need.
 
-## Step 5 — multimodal KB
+## Step 5 — prepared multimodal KB integration
 
-Implement `docs/PRD_MULTIMODAL_KB.md` and `docs/WORKER_MULTIMODAL_KB.md` before grounded voice
-acceptance. Ingest real product manuals, extract visual facts, and pass retrieval evaluations.
+Do not implement `docs/WORKER_MULTIMODAL_KB.md`; that is an internal project-owner workstream.
+Consume the prepared `KnowledgeProvider`/`search_printer_knowledge` contract. Until the corpus is
+published, use a fake provider with the same evidence packet schema. Prove timeout, no-evidence,
+tenant/model filtering, and compact evidence delivery. Never invent an answer on a KB miss.
 
 ## Step 6 — grounded voice-tool dispatcher
 
@@ -210,7 +213,7 @@ Track:
 Enable Gemini context compression and session resumption. Test `GoAway`, reconnect and stale
 handles. Resumption must never repeat a tool response or greeting.
 
-## Step 8 — feature-flagged text checkpoint
+## Step 8 — strict text-history handover
 
 Create `src/context_checkpoint.py` with:
 
@@ -218,14 +221,15 @@ Create `src/context_checkpoint.py` with:
 - deterministic exact-state serialization;
 - bounded recent turns;
 - optional free-text summarizer;
-- trigger policy;
+- context mode policy (`native`, `text_only_strict`, `text_first_bounded`);
 - warm-and-swap coordinator.
 
 Handover sequence:
 
-1. Trigger only after `TurnComplete`, no active function call, no pending Vobiz audio.
-2. Freeze exact structured snapshot.
-3. Generate bounded free-text summary; on failure use exact state only.
+1. Capture final input/output transcripts and trigger only after `TurnComplete`, no active function
+   call, and no pending Vobiz audio.
+2. Freeze exact structured snapshot and tool receipts.
+3. Update bounded free-text summary; on failure use exact state and recent text only.
 4. Start replacement Gemini session with same voice/tools/persona.
 5. Inject checkpoint plus “continue; never greet again.”
 6. Wait for setup acknowledgement.
@@ -237,7 +241,9 @@ Never use the resumption handle for a cost-reset checkpoint: resumption restores
 fresh session. Native resumption remains for connection rollover.
 
 Tests must prove pending actions, confirmations, completed checks and exact identifiers survive;
-old audio context does not.
+old audio context does not. Target strict rotation after every turn. Benchmark `native`, strict and
+two-turn bounded modes; bounded mode is permitted only when strict mode adds more than 150 ms p95
+or fails persona/tool continuity.
 
 ## Step 9 — OpenRouter-compatible diagnostic task
 
@@ -343,6 +349,6 @@ Work complete only when:
 6. Vantage-owned tools remain disabled and never simulate success.
 7. Voice service has no new Vantage import/process/DB dependency.
 8. Native compression/resumption work.
-9. Text checkpoint A/B produces measured result; it may remain disabled if it does not win.
+9. Strict text-history A/B produces a measured result; any bounded-audio fallback is documented.
 10. Delegated task reasoner remains shadow or is enabled based on evidence, not assumption.
 11. Three-call isolation and cost telemetry pass.

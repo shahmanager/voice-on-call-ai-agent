@@ -1,6 +1,8 @@
-# Worker Handoff — Multimodal DOCX Knowledge Base
+# Internal Owner Workstream — Multimodal DOCX Knowledge Base
 
-Implement `docs/PRD_MULTIMODAL_KB.md` before Vantage integration.
+This work is prepared by the project owner/us, not by the Gemini Live friend/implementer. Implement
+`docs/PRD_MULTIMODAL_KB.md` before Vantage integration, then publish a stable evidence contract for
+the voice runtime to consume.
 
 ## Guardrails
 
@@ -14,11 +16,11 @@ Implement `docs/PRD_MULTIMODAL_KB.md` before Vantage integration.
 
 ## Task 1 — two-document benchmark
 
-Choose one clean manual and one image-heavy manual. Produce extraction report comparing:
+Choose one clean manual and one image-heavy manual. Produce extraction report comparing equally:
 
+- MinerU native DOCX (`pipeline` CPU and VLM mode where hardware permits);
 - Docling direct DOCX;
-- optional DOCX→PDF→Docling for page fidelity;
-- MinerU only if Docling has material failures.
+- optional DOCX→PDF paths only when native parsing loses page/annotation relationships.
 
 Measure headings, reading order, tables, image count, image placement, OCR labels, page/section
 anchors, runtime and peak memory. Select pipeline from evidence.
@@ -34,9 +36,9 @@ Exit: same hash is idempotent; new version cannot silently replace active versio
 
 ## Task 3 — structured conversion
 
-Create `src/multimodal_ingest.py`. Wrap Docling behind local `DocumentParser` protocol. Save
-Docling JSON, Markdown, images and ingest report. Preserve headings, lists, tables, captions,
-picture order and provenance.
+Create `src/multimodal_ingest.py`. Keep MinerU and Docling behind a local `DocumentParser`
+protocol, but ship only the benchmark winner as the default. Save normalized JSON, Markdown,
+images and ingest report. Preserve headings, lists, tables, captions, picture order and provenance.
 
 Exit: gold pages reproduce structure and image count above agreed threshold.
 
@@ -109,4 +111,3 @@ Exit: partial/failed ingestion cannot leak into production search.
 - Voice agent answers screenshot-dependent questions without raw image in live context.
 - Ingestion reruns deterministically.
 - No Vantage dependency introduced.
-

@@ -20,11 +20,11 @@ The KB must answer both textual questions and image-dependent questions such as:
 OCR alone is insufficient. It may read labels but usually loses which label points to which region,
 button, part, warning or screen state.
 
-## 2. Selected stack
+## 2. Candidate stack and decision gate
 
 | Layer | Phase-1 choice | Why |
 |---|---|---|
-| DOCX/layout parser | Docling | DOCX, images, tables, hierarchy, JSON/Markdown export, picture enrichment |
+| DOCX/layout parser | MinerU vs Docling bake-off | Both support native DOCX and structured visual extraction; choose from our manuals, not reputation |
 | OCR/layout fallback | PaddleOCR PP-StructureV3 | Regions, coordinates, OCR, tables and document layout |
 | Image understanding | Configurable OpenAI-compatible vision endpoint | One-time structured screenshot/diagram interpretation; OpenRouter-compatible |
 | Local vision challenger | Qwen3-VL | Open weights, document parsing, OCR and layout-position understanding |
@@ -68,7 +68,7 @@ activated. Retrieval never mixes conflicting active versions silently.
 ```text
 DOCX upload
 → validate ZIP/MIME/size and hash
-→ Docling conversion to structured document
+→ selected parser conversion to normalized structured document
 → preserve headings, paragraphs, lists, tables and picture order
 → extract original images and surrounding caption/text
 → classify visual asset
@@ -248,10 +248,10 @@ Release gates:
 
 ## 11. Delivery sequence
 
-1. Benchmark Docling on two representative DOCX files: one clean, one image-heavy.
+1. Benchmark current MinerU and Docling on two representative DOCX files: one clean, one image-heavy.
 2. Hand-label 20 pages and 30 images as extraction gold set.
 3. Implement deterministic source/artifact/version store.
-4. Implement Docling parse and image extraction.
+4. Select the parser from gold-set accuracy, runtime, memory and operational simplicity; record the decision.
 5. Add OCR and typed vision enrichment.
 6. Add semantic chunk builder and current FTS5 ingestion.
 7. Add dense adapter/sqlite-vec only after FTS baseline measurement.
@@ -261,12 +261,18 @@ Release gates:
 
 ## 12. Tools considered
 
-- **Docling — selected:** strongest fit for structured DOCX plus picture extraction/enrichment.
+- **MinerU — primary candidate for the bake-off:** current releases provide native DOCX, image
+  extraction/descriptions, structured JSON/Markdown, layout visualization, 109-language OCR and a
+  pure-CPU pipeline. It is heavier operationally and its additional license conditions must be
+  reviewed before commercial packaging.
+- **Docling — equal candidate:** strong unified document model, DOCX structure and configurable
+  picture enrichment, with a mature integration surface.
 - **PaddleOCR — selected fallback/enricher:** strong OCR and region/layout coordinates.
 - **Unstructured:** mature partitioning alternative; useful benchmark, but image partitioning and
   visual semantics still require extra work.
-- **MinerU:** capable all-in-one parser for PDF/Office; benchmark if Docling fails representative
-  manuals.
+- Do not run both parsers permanently unless the gold-set report proves a complementary fallback
+  worth the extra maintenance. Whichever wins still needs our typed visual-enrichment pass because
+  generic captions do not reliably encode arrow-to-target and button-to-region relationships.
 - **Marker:** strong PDF conversion; not first choice for DOCX source workflow.
 - **Microsoft MarkItDown:** fast text conversion; insufficient as primary visual-layout parser.
 - **LlamaParse/cloud document APIs:** fast managed option, but weaker self-ownership and ongoing
@@ -285,4 +291,3 @@ Release gates:
 - [sqlite-vec](https://github.com/asg017/sqlite-vec)
 - [Unstructured DOCX partitioner](https://github.com/Unstructured-IO/unstructured/blob/main/unstructured/partition/docx.py)
 - [MinerU](https://github.com/opendatalab/MinerU)
-

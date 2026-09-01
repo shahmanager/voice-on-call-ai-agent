@@ -29,8 +29,9 @@ Gemini is a replaceable realtime conversation provider.
    evidence or the diagnostic tool. Missing evidence produces clarification or escalation.
 3. **Model proposes; code acts.** No model writes directly to orders, tickets, customer records, or
    callbacks.
-4. **Audio is ephemeral; state is text.** Active acoustic context may remain inside the current
-   Gemini session. Durable memory is structured text and tool receipts.
+4. **History target is text-only.** Current-turn audio is ephemeral. Final input/output
+transcripts, structured state, tool receipts and a bounded summary cross turn boundaries. A fresh
+Gemini session is required to remove prior raw-audio context; transcription alone does not do it.
 5. **One live intelligence path.** A configured OpenRouter-compatible text reasoner appears only
    behind coarse background tasks such as diagnosis or summarization. No realtime model council.
 6. **Measure before replacing.** Existing cascade remains available until S2S wins quality, cost,
@@ -224,10 +225,10 @@ Side effect: yes; execute exactly once.
 
 ### Native baseline
 
-Enable Gemini `contextWindowCompression` and `sessionResumption`. Google documents raw audio at
-approximately 25 tokens/second, compounding context billing, audio-only session limits without
-compression, and periodic WebSocket reconnection requirements. Treat resumption as reliability;
-it preserves context and therefore does not itself solve context cost.
+Enable Gemini `contextWindowCompression` and `sessionResumption` in native/bounded modes. Google
+documents raw audio at approximately 25 tokens/second and compounding context billing. Treat
+resumption as reliability: it preserves raw-audio context and does not solve context cost. Strict
+text-only history requires a fresh session after each completed turn, seeded only with text state.
 
 ### Text checkpoint
 
@@ -263,10 +264,11 @@ Rules:
 
 Initial feature-flag policy:
 
-- `ONCALL_TEXT_CHECKPOINTS=0` default until native S2S works.
-- A/B trigger at 8 completed turns or estimated 18,000 input tokens.
-- Compare against native compression; ship default-on only if cost falls at least 15% and listener
-  continuity does not regress.
+- `ONCALL_CONTEXT_MODE=native` default only until the first direct S2S call works.
+- Target production experiment: `text_only_strict`, fresh-session handover after every completed
+  turn with the last two to four text turns plus exact state.
+- Measured fallback: `text_first_bounded`, at most two acoustic turns before fresh-session handover.
+- Strict mode wins only if p95 handover overhead is ≤150 ms and persona/tool continuity gates pass.
 
 ## 8. Human behaviour contract
 
@@ -352,11 +354,11 @@ Exit: reproducible baseline and clean test evidence.
 
 Exit: ten-minute real DID call with stable bidirectional audio and interruption.
 
-### Milestone 2 — multimodal production KB
+### Milestone 2 — prepared multimodal KB integration
 
-- Implement `docs/PRD_MULTIMODAL_KB.md` for DOCX text, screenshots, diagrams and parts.
-- Ingest one or two real manuals first; build image-derived UI/part/procedure records.
-- Add hybrid retrieval and a gold retrieval/answer evaluation set.
+- Project owner implements `docs/PRD_MULTIMODAL_KB.md` and publishes approved evidence packets.
+- S2S implementer consumes the provider contract and must not build ingestion or curate the corpus.
+- Consume the owner-prepared retrieval index, evidence schema and gold evaluation results.
 
 Exit: image-dependent and text-dependent questions return correct grounded evidence.
 
@@ -373,8 +375,8 @@ Exit: one real troubleshooting call across text and image-derived evidence; no u
 
 - Enable native compression/resumption.
 - Add usage telemetry.
-- Implement feature-flagged text checkpoint warming/swap.
-- A/B long calls and choose threshold.
+- Implement strict per-turn fresh-session text handover behind the context-mode flag.
+- A/B long calls; use the two-turn bounded mode only if strict mode misses the latency/continuity gate.
 
 Exit: measured cost curve and continuity result for 5-, 10-, 20-, 40-minute calls.
 
