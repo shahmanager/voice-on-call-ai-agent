@@ -12,8 +12,10 @@ call, uses company knowledge and tools, and guides the caller rather than readin
 The pilot must test whether Gemini native speech-to-speech supplies materially better timing and
 voice behaviour than the existing Saaras → text LLM → Bulbul pipeline.
 
-The system remains company-owned where correctness matters: data, memory, KB, tool execution,
-approvals, and traces. Gemini is a replaceable realtime conversation provider.
+The voice service owns voice behaviour, call memory, KB, task delegation, and voice traces.
+Vantage remains a separate business platform and owns business data/actions. Integration is a
+remote authenticated tool API, never Python imports, shared process state, or shared DB writes.
+Gemini is a replaceable realtime conversation provider.
 
 ## 2. Product principles
 
@@ -86,12 +88,13 @@ GeminiLiveLLMService
    └── function-call events
             │
             ▼
-GroundedToolDispatcher
-   ├── search_printer_knowledge  ── SQLite FTS5
+VoiceToolDispatcher
+   ├── search_printer_knowledge  ── voice-owned SQLite FTS5
    ├── diagnose_printer          ── KB + OpenRouter-compatible reasoner
-   ├── get_order_status          ── DB/service
-   ├── create_service_ticket     ── approval + idempotency + audit
-   └── schedule_callback         ── approval + idempotency + audit
+   └── VantageToolClient         ── authenticated HTTP
+          ├── get_order_status
+          ├── create_service_ticket
+          └── schedule_callback
             │
             ▼
 CallSession + ContextCheckpoint
@@ -106,8 +109,10 @@ CallSession + ContextCheckpoint
 - `src/vobiz_serializer.py`: carrier protocol and media frames.
 - `src/oncall_session.py`: tenant/call isolation, cancellation generation, pending action.
 - `src/oncall_kb.py`: tenant/device-scoped retrieval.
-- `src/oncall_engineer.py`: deterministic safety, grounding patterns, memory and action helpers.
-- `src/agent_toolkit.py`: validated client-configurable action path.
+- `src/oncall_engineer.py`: reuse voice safety/grounding/conversation logic only; remove Vantage
+  imports and local business-record writers from S2S path.
+- `src/agent_toolkit.py`: transitional in-process action code; use schemas as migration input, not
+  as S2S execution path.
 - `src/oncall_persona.py`: identity and behavioural policy.
 - `src/voice_pipecat.py`: application, WebSocket lifecycle, hangup authority and observability seam.
 - `src/reasoner.py`: existing OpenAI-compatible boundary reused for delegated diagnostic and
@@ -116,11 +121,12 @@ CallSession + ContextCheckpoint
 ### New components
 
 - `src/gemini_live.py`: Gemini S2S configuration and event adapter.
-- `src/grounded_tools.py`: small tool schemas and dispatcher that reuse existing KB/action code.
+- `src/grounded_tools.py`: voice-owned KB/diagnostic tool schemas and dispatcher.
+- `src/vantage_tool_client.py`: typed, authenticated client for Vantage's remote tool API.
 - `src/context_checkpoint.py`: checkpoint schema, trigger policy, fresh-session handover.
 - Tests in `tests/test_gemini_live_core.py`; extend integration coverage where existing fixtures fit.
 
-Do not create a second application server or duplicate Vobiz/session code.
+Do not duplicate Vobiz/session code. Do not import or copy Vantage runtime modules.
 
 ## 5. Realtime pipeline
 
@@ -153,12 +159,15 @@ Do not create a second application server or duplicate Vobiz/session code.
 
 1. Receive Gemini function call.
 2. Map only allowlisted name and typed arguments.
-3. Bind tenant/call/actor server-side; never trust these fields from model arguments.
-4. For read-only tool, execute and return compact JSON.
-5. For write tool without a confirmed matching pending action, return `confirmation_required`.
-6. For confirmed write, execute through existing toolkit/AgentRunner with idempotency key.
-7. Store receipt before returning success.
-8. Send function response to Gemini.
+3. Bind call identity inside voice service; never trust these fields from model arguments.
+4. Execute voice-owned KB/diagnostic tools locally.
+5. Send Vantage-owned tools through `VantageToolClient`; Vantage derives tenant/permissions from
+   service identity and validates every argument.
+6. For write tool without confirmation, create a pending action and obtain a Vantage confirmation
+   challenge; do not execute.
+7. After later caller confirmation, submit same challenge and idempotency key to Vantage.
+8. Vantage stores business receipt before returning success; voice stores only call-scoped copy.
+9. Send compact structured result to Gemini.
 
 Gemini may phrase the result. Exact identifiers, quantities, times, prices, order state, and ticket
 numbers must be present in the function response and output transcript QA.
@@ -276,12 +285,14 @@ Use current persona as source. Do not maintain two divergent persona documents i
 - FR2: call state, tools, audio and cancellation isolated by tenant/call.
 - FR3: Vobiz hangup webhook remains authoritative.
 - FR4: native S2S and current cascade selectable by `ONCALL_VOICE_MODE`.
-- FR5: no direct model/database writes.
+- FR5: no direct model/database writes and no voice-service writes to Vantage business tables.
 - FR6: all technical tool results retain citations in audit but omit them from speech.
 - FR7: every action has approval state, idempotency key and stored receipt.
 - FR8: input/output transcripts are stored only under configured retention policy.
 - FR9: session resumption handles planned Gemini connection rollover.
 - FR10: context/checkpoint costs observable per call.
+- FR11: voice service boots/tests without Vantage source tree on `PYTHONPATH`.
+- FR12: Vantage unavailable affects only its tools; KB conversation remains available.
 
 ## 10. Non-functional gates
 

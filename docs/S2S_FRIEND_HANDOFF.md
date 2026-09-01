@@ -28,18 +28,19 @@ Gemini 3.1 Flash Live
   └── function-call proposals
           │
           ▼
-Existing controller boundary
+Voice-owned controller boundary
   ├── exact CallSession state
   ├── tenant-scoped KB search
-  ├── approved/idempotent tools
   ├── OpenRouter-compatible diagnostic task
-  └── text checkpoint manager
+  ├── text checkpoint manager
+  └── VantageToolClient ──HTTP──► Vantage business tools
           │
           ▼
 Gemini speaks compact approved result
 ```
 
-Gemini is conversation engine, not database or action authority.
+Gemini is conversation engine, not database or action authority. Voice service is standalone.
+Vantage is an external tool provider, not host process, imported library, or shared database.
 
 ## 2. Why direct S2S should be faster
 
@@ -139,12 +140,20 @@ Gemini handles:
 - collecting missing fields;
 - speaking results.
 
-Application code handles:
+Voice application handles:
 
 - schema validation;
 - permissions and tenant binding;
 - action confirmation/idempotency;
-- DB/API execution.
+- local KB execution and remote tool dispatch.
+
+Vantage handles:
+
+- customer/order/ticket data;
+- RBAC and tenant authorization;
+- write approval/challenge validation;
+- business action execution;
+- durable receipts and dashboard state.
 
 Configured OpenRouter-compatible reasoner handles only expensive hidden tasks:
 
@@ -176,9 +185,9 @@ using our printer evaluation set, not public benchmark rank.
 | `src/voice_pipecat.py` | FastAPI server, WebSocket auth, lifecycle, hangup, pipeline assembly | Add `gemini_live` mode; keep cascade path |
 | `src/oncall_session.py` | Per-call state, capacity, cancellation generation, pending actions | Extend additively for transcript/checkpoint metadata |
 | `src/oncall_kb.py` | Tenant-scoped SQLite FTS5, ingestion, citations, device registry | Reuse directly |
-| `src/oncall_engineer.py` | Safety, grounding patterns, controller/action helpers | Reuse logic; avoid forcing old text-turn pipeline into S2S |
+| `src/oncall_engineer.py` | Safety, grounding patterns, conversation helpers | Reuse voice logic; remove `agent_runtime`/`ai_gateway` and business writes from S2S path |
 | `src/oncall_persona.py` | Shubh persona and behaviour | Render one S2S system instruction; no duplicate persona |
-| `src/agent_toolkit.py` | Action schemas, approval and write path | Reuse directly from tool dispatcher |
+| `src/agent_toolkit.py` | Transitional in-process business writes | Do not reuse execution; migrate useful schemas to remote contract |
 | `src/reasoner.py` | OpenAI-compatible streaming provider boundary | Reuse for hidden tasks; OpenRouter default |
 | `src/voice_gateway.py` | Existing Sarvam turn path | Keep for cascade rollback; not in S2S critical path |
 | `tests/test_voice_core.py` | Existing safety/session/protocol regression coverage | Must remain green |
@@ -187,10 +196,12 @@ Add:
 
 - `src/gemini_live.py` — narrow Gemini/Pipecat adapter and typed events.
 - `src/grounded_tools.py` — allowlisted tool schemas and dispatcher.
+- `src/vantage_tool_client.py` — authenticated remote Vantage tool client.
 - `src/context_checkpoint.py` — versioned checkpoint and warm/swap policy.
 - `tests/test_gemini_live_core.py` — offline fake-provider tests.
 
-Do not duplicate app server, Vobiz serializer, session registry, persona, KB, or action tables.
+Do not duplicate app server, Vobiz serializer, session registry, persona, or KB. Do not copy
+Vantage `agent_runtime.py`/`ai_gateway.py`, business tables, dashboard, or RBAC into voice repo.
 
 ## 6. KB: do part now, rest later
 
@@ -315,4 +326,3 @@ Keep cascade default until live gates pass. Never silently switch voice provider
 - [Gemini Live WebSocket API](https://ai.google.dev/api/live)
 - [Pipecat Gemini Live](https://docs.pipecat.ai/api-reference/server/services/s2s/gemini-live)
 - [OpenRouter tool calling](https://openrouter.ai/docs/guides/features/tool-calling)
-

@@ -25,8 +25,10 @@ must remain outside provider context.
 Use Gemini 3.1 Flash Live as replaceable realtime conversation layer:
 
 - Gemini owns hearing, natural response timing, speech, and ordinary conversation.
-- Application owns deterministic safety, structured call state, KB, tool execution, approval,
-  idempotency, receipts, and audit.
+- Voice service owns deterministic safety, structured call state, KB, task delegation, and tool
+  dispatch. Vantage separately owns business authorization, execution, receipts, and audit.
+- Vantage is accessed only through an authenticated versioned tool API. No Vantage Python import,
+  shared process, `PYTHONPATH` dependency, or direct business-table write is permitted.
 - Enable Gemini native context compression and resumption.
 - Add feature-flagged fresh-session text checkpoints for cost control. A checkpoint contains exact
   application state, last two text turns, tool facts, and a bounded summary—not old raw audio.
@@ -72,4 +74,3 @@ GPU operations, tool integration, and real duplex training data not yet availabl
 - [Gemini Live best practices](https://ai.google.dev/gemini-api/docs/live-api/best-practices)
 - [Gemini Live pricing](https://ai.google.dev/gemini-api/docs/pricing)
 - [OpenRouter tool calling](https://openrouter.ai/docs/guides/features/tool-calling)
-

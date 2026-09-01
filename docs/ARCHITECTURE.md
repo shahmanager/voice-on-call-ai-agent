@@ -1,5 +1,10 @@
 # Architecture — how the voice agent works
 
+> **Transitional current-state document.** It records the existing cascade and in-process Vantage
+> coupling. Target S2S architecture is standalone and uses Vantage only through
+> [`VANTAGE_TOOL_CONTRACT.md`](VANTAGE_TOOL_CONTRACT.md). Do not reproduce the `sys.path` imports in
+> new code.
+
 Read [`../README.md`](../README.md) first for the what and the quickstart. This document is the
 *how*: the request flow, the layers, and a file-by-file tour with the entry points you'll call.
 

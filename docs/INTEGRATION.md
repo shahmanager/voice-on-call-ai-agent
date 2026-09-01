@@ -1,5 +1,9 @@
 # Integration — how the voice agent plugs into Vantage
 
+> **Legacy integration map.** This direct module/sys.path integration must not be carried into the
+> standalone S2S service. Target integration is the authenticated remote tool contract in
+> [`VANTAGE_TOOL_CONTRACT.md`](VANTAGE_TOOL_CONTRACT.md).
+
 The voice agent's code lives **here** (see [`../README.md`](../README.md)), but it runs as a
 **module of the Vantage platform** in `../launch_sprint/service_ops_demo/`. This document records
 exactly how the code in `src/` connects to that platform, so you can trace a request end-to-end.

@@ -16,27 +16,22 @@ latency expectations, hybrid text memory, OpenRouter-compatible task delegation,
 
 ---
 
-## This is the live home of the voice agent — read this first
+## Ownership boundary — read this first
 
-The On-Call agent's code, UI, and docs **live here** (moved out of the Vantage platform on
-**2026-08-19**). Edit these files to change production behaviour — there is no second copy.
+This repository is the standalone voice-agent service. It owns telephony/media, Gemini Live,
+persona and conversation behaviour, per-call state, hybrid text memory, the printer KB, the
+OpenRouter-compatible task delegator, and clients for external tools.
 
-It still runs **inside** the Vantage platform process. The platform at
-`../launch_sprint/service_ops_demo/` imports this folder's `src/` by putting it on `sys.path`
-(see `app.py`), serves the screen from `ui/`, and routes `/api/v1/oncall/*` to it.
+Vantage is a separate business platform. It owns customer/order/ticket data, dashboards, RBAC,
+approvals, durable business actions, and their audit trail. The voice agent may call Vantage over a
+versioned authenticated tool API; it must never import Vantage Python modules, depend on Vantage's
+`sys.path`, share its process, or write Vantage tables directly.
 
-**The one seam that points the other way:** the two modules `agent_runtime.py` and
-`ai_gateway.py` are **shared platform infrastructure** — the whole Vantage agent fleet uses them,
-so they stay in `../launch_sprint/service_ops_demo/` as the single source of truth. The voice
-modules import them as siblings; this folder deliberately does **not** carry a copy (no drift, no
-shadowing). Practical consequence:
-
-- Editing the brain, KB, persona, or voice seam → do it **here**.
-- Running anything from `src/` standalone (e.g. `voice_pipecat.py` in its own venv) needs the
-  platform dir on the path so `agent_runtime` / `ai_gateway` resolve:
-  `set PYTHONPATH=..\launch_sprint\service_ops_demo` (Windows) before you run it.
-- After changing the brain, re-run the platform test suite from `service_ops_demo/` — that is
-  where the tests live.
+The current `master` implementation still contains transitional in-process imports of
+`agent_runtime.py` and `ai_gateway.py` from `../launch_sprint/service_ops_demo/`. Those imports are
+legacy coupling to remove on the S2S branch—not the intended ownership model. Do not copy the whole
+Vantage runtime into this repository. Replace the coupling with the narrow contract in
+[`docs/VANTAGE_TOOL_CONTRACT.md`](docs/VANTAGE_TOOL_CONTRACT.md).
 
 ---
 
@@ -55,9 +50,7 @@ voice-on-call-ai-agent/
 │   ├── reasoner.py          STREAMING LLM. OpenRouter/NVIDIA/Gemini/local behind one contract.
 │   ├── vobiz_serializer.py  TELEPHONY MEDIA. Vobiz start/media/play/checkpoint/clear protocol.
 │   ├── voice_pipecat.py     THE LIVE CALL. Vobiz ⇄ Pipecat ⇄ grounded brain ⇄ Sarvam.
-│   └── agent_toolkit.py     WHAT IT DOES. Client-configurable actions (order/ticket/callback/…)
-│   ·                          over one write path used by both the agent and the dashboard.
-│   ·  (imports agent_runtime + ai_gateway from the platform — see the seam note above)
+│   └── agent_toolkit.py     TRANSITIONAL. Replace in-process business writes with remote tool calls.
 ├── ui/                    ← browser screens (static, framework-free)
 │   ├── oncall.html/js/css        the Call Simulator (talk to the agent)
 │   └── agent_workbench.html/js/css   the Agent Workbench (live dashboard + toolkit form)
@@ -70,15 +63,16 @@ voice-on-call-ai-agent/
     └── PROGRESS_ONCALL.md        the living roadmap: what's built & demoed vs. built-untested vs. planned.
 ```
 
-`agent_runtime.py` (the safety-critical tool-calling loop the brain is built on) and
-`ai_gateway.py` (the LLM boundary — OpenAI-compatible, degrades deterministically with no key) are
-**shared platform infrastructure**, not voice-only. They live in
-`../launch_sprint/service_ops_demo/` and the whole Vantage agent fleet uses them; the voice
-modules import them from there. See the seam note above.
+`agent_runtime.py` and `ai_gateway.py` remain Vantage internals. New S2S code must not import them.
+Voice-owned model delegation uses `src/reasoner.py`; Vantage capabilities arrive as structured
+remote tool results.
 
 ---
 
-## The 30-second mental model
+## Legacy cascade mental model
+
+The diagram and quickstart below describe current transitional code. New S2S work follows
+[`docs/S2S_FRIEND_HANDOFF.md`](docs/S2S_FRIEND_HANDOFF.md) and removes Vantage imports.
 
 ```
    Caller audio ──► STT ──► ┌──────────────────────────────┐ ──► TTS ──► Caller audio
@@ -105,7 +99,7 @@ Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Quickstart
 
-### 1. The brain + browser demo (no GPU, runs today)
+### 1. Legacy brain + browser demo (no GPU, runs today)
 
 The brain is pure Python stdlib — **no install needed** beyond Python 3.11+. It talks to an LLM
 and to Sarvam voice via API keys set in the environment.
@@ -124,7 +118,7 @@ $env:VANTAGE_PORT="8766"; .\.venv\Scripts\python.exe app.py
 With **no LLM key**, the brain still answers from canned + grounded fallbacks and *says so* —
 it never fakes model output.
 
-### 2. The real-time streaming voice loop (needs audio + its own venv)
+### 2. Legacy cascade streaming loop (needs audio + its own venv)
 
 `voice_pipecat.py` is the Vobiz streaming service. It pulls a large dependency tree, so run
 it in a **separate venv** (see the isolation note in the file header):
@@ -134,7 +128,7 @@ py -3.11 -m venv .venv-voice && .venv-voice\Scripts\activate
 pip install -r requirements.txt
 set SARVAM_API_KEY=...  &&  set OPENROUTER_API_KEY=...  &&  set VANTAGE_DB=demo.db
 set VOBIZ_WEBHOOK_SECRET=...  &&  set ONCALL_REASONER_PROVIDER=openrouter
-:: agent_runtime + ai_gateway live in the platform, so put it on the path:
+:: Transitional only: current cascade still needs platform imports. S2S target removes this.
 set PYTHONPATH=..\launch_sprint\service_ops_demo
 python src/voice_pipecat.py        # ws://host:8767/vobiz/media + POST /vobiz/hangup
 ```

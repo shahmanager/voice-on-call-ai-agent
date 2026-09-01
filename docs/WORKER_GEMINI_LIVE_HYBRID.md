@@ -21,10 +21,11 @@ Gemini; existing OpenAI-compatible text providers remain permitted for hidden ta
 8. `src/oncall_session.py`
 9. `src/oncall_engineer.py`
 10. `src/oncall_kb.py`
-11. `src/agent_toolkit.py`
+11. `src/agent_toolkit.py` (legacy coupling; do not reuse its in-process writes)
 12. `src/reasoner.py`
-13. `tests/test_voice_core.py`
-14. Current `git diff`; assume every existing change belongs to user.
+13. `docs/VANTAGE_TOOL_CONTRACT.md`
+14. `tests/test_voice_core.py`
+15. Current `git diff`; assume every existing change belongs to user.
 
 Read current official Gemini Live and installed Pipecat 1.7 documentation before choosing API
 names. Do not copy stale preview examples blindly. Prefer Pipecat's supported
@@ -35,11 +36,12 @@ and document that evidence before changing direction.
 
 - Tests first for each behavioural unit.
 - One milestone per coherent change; never mix broad refactor with provider wiring.
-- Reuse current Vobiz authentication, session registry, controller, KB and action path.
+- Reuse current Vobiz authentication, session registry, voice controller logic, and KB.
+- Replace in-process Vantage action path with `VantageToolClient`.
 - Additive changes only until Gemini wins acceptance tests.
 - Keep secrets in environment. Never log audio, API keys, full phone numbers or tool credentials.
 - Bind `tenant_id`, `call_id`, actor and permissions from authenticated server state.
-- No model-generated SQL or direct DB writes.
+- No model-generated SQL, direct Vantage DB writes, Vantage imports, or `PYTHONPATH` coupling.
 - No action executes from same utterance that proposed it.
 - Do not mark live-call work complete without real DID evidence.
 
@@ -175,10 +177,11 @@ Dispatcher algorithm:
 3. Normalize exact entity strings without guessing missing values.
 4. Route read tools directly.
 5. Route write proposals to `CallSession.pending_action` and return confirmation request.
-6. On later explicit confirmation, use existing toolkit approval path.
-7. Build idempotency key from tenant, call, action nonce and normalized payload.
-8. Persist receipt before returning success.
-9. Return compact JSON with machine facts plus short `speakable_summary`.
+6. On later explicit confirmation, resubmit Vantage's confirmation challenge through
+   `VantageToolClient`.
+7. Reuse the same idempotency key derived from call, action nonce and normalized payload.
+8. Require Vantage receipt before returning success; keep only call-scoped reference locally.
+9. Return compact JSON with validated machine facts plus short `speakable_summary`.
 
 Technical responses must call `search_printer_knowledge` or `diagnose_printer`. System instruction
 states this clearly. Audit output transcription against citations in tests. If Gemini repeatedly
