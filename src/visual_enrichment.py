@@ -40,8 +40,18 @@ class PaddleOcrProvider:
 
     def __init__(self, *, lang: str = "en") -> None:
         self.lang = lang
+        self._engine = None
+        # PaddleOCR 3.7 + the cached PP-OCRv6 CPU models can hit an unsupported oneDNN
+        # attribute on some Windows/Paddle builds. Disable that optional accelerator before
+        # importing Paddle so OCR remains available through the portable CPU executor.
+        os.environ.setdefault("FLAGS_use_mkldnn", "0")
         try:
             import paddleocr  # type: ignore
+            try:
+                import paddle  # type: ignore
+                paddle.set_flags({"FLAGS_use_mkldnn": False})
+            except Exception:
+                pass
             self.version = getattr(paddleocr, "__version__", "unknown")
         except ImportError as exc:
             raise EnrichmentError("PaddleOCR is not installed in the active environment") from exc
@@ -49,9 +59,11 @@ class PaddleOcrProvider:
     def extract(self, image_path: Path) -> list[OcrBox]:
         try:
             from paddleocr import PaddleOCR  # type: ignore
-            engine = PaddleOCR(lang=self.lang, use_doc_orientation_classify=False,
-                               use_doc_unwarping=False, use_textline_orientation=False)
-            result = engine.predict(str(image_path))
+            if self._engine is None:
+                self._engine = PaddleOCR(lang=self.lang, use_doc_orientation_classify=False,
+                                         use_doc_unwarping=False, use_textline_orientation=False,
+                                         device="cpu", enable_mkldnn=False, enable_hpi=False)
+            result = self._engine.predict(str(image_path))
             boxes: list[OcrBox] = []
             for page in result:
                 data = page.json if hasattr(page, "json") else page
