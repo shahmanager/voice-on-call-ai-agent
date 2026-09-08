@@ -1,7 +1,7 @@
 # Architecture — how the voice agent works
 
-> **Transitional current-state document.** It records the existing cascade and in-process Vantage
-> coupling. Target S2S architecture is standalone and uses Vantage only through
+> **Historical cascade detail.** The checked-in generic runtime now makes every voice mode
+> standalone. Vantage remains external and is used only through
 > [`VANTAGE_TOOL_CONTRACT.md`](VANTAGE_TOOL_CONTRACT.md). Do not reproduce the `sys.path` imports in
 > new code.
 
@@ -133,7 +133,7 @@ Vobiz and Sarvam credentials.
 
 ### `ai_gateway.py` & `agent_runtime.py` — shared infrastructure *(in the platform)*
 Not voice-specific, and **not in this folder** — they live in
-`../../launch_sprint/service_ops_demo/` and the whole Vantage agent fleet uses them, so they stay
+`src/` as voice-owned generic helpers. Vantage business code stays outside this repository, so it stays
 there as the single source of truth. The voice modules import them as siblings (the platform is on
 `sys.path`). `ai_gateway.chat_text(...)` is the LLM call the brain uses; with **no key it degrades
 deterministically and says so** in the trace — it never fabricates model output. `agent_runtime`

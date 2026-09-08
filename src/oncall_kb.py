@@ -63,6 +63,32 @@ _STOP = {
 # covers.
 _DOMAIN_STOP = {"printer", "printers", "machine", "unit", "device", "print"}
 
+# Caller-vocabulary -> manual-vocabulary bridge. Callers describe a symptom in words the manuals
+# never use: "faded" appears ZERO times in the BOP KB, yet it is the single most common complaint.
+# The manuals say nozzle / clean / cartridge / incomplete instead. Without this bridge a caller who
+# says "the print is faded" gets an honest MISS and Shubh wrongly jumps straight to an engineer
+# callback — a demo-killer found in a real transcript. Each trigger present in the query ADDS the
+# manual's own terms to the OR match; bm25 still ranks a true match first, so recall improves
+# without hurting precision. Keep entries high-confidence and symptom-specific.
+_SYMPTOM_EXPANSION = {
+    "faded": ("nozzle", "clean", "cartridge", "incomplete", "quality"),
+    "fading": ("nozzle", "clean", "cartridge", "incomplete", "quality"),
+    "fade": ("nozzle", "clean", "cartridge", "incomplete", "quality"),
+    "pale": ("nozzle", "clean", "cartridge", "incomplete"),
+    "faint": ("nozzle", "clean", "cartridge", "incomplete"),
+    "blurry": ("nozzle", "clean", "quality"),
+    "blurred": ("nozzle", "clean", "quality"),
+    "smudge": ("nozzle", "clean", "dry"),
+    "smudged": ("nozzle", "clean", "dry"),
+    "streaky": ("nozzle", "clean", "missing"),
+    "streaks": ("nozzle", "clean", "missing"),
+    "patchy": ("nozzle", "clean", "incomplete", "missing"),
+    "spotty": ("nozzle", "clean", "incomplete"),
+    "gaps": ("nozzle", "clean", "missing", "incomplete"),
+    "unclear": ("nozzle", "clean", "quality"),
+    "blank": ("nozzle", "cartridge", "ink"),
+}
+
 
 class KnowledgeError(ValueError):
     """A caller supplied something the knowledge base cannot accept."""
@@ -440,6 +466,13 @@ def _query_tokens(query: str, error_code: str = "") -> list[str]:
             continue
         if token not in terms:
             terms.append(token)
+    # Bridge caller words to the manual's own vocabulary (see _SYMPTOM_EXPANSION) so common
+    # complaints like "faded" retrieve the nozzle/clean/cartridge passages that actually exist.
+    for trigger, adds in _SYMPTOM_EXPANSION.items():
+        if trigger in terms:
+            for a in adds:
+                if a not in terms:
+                    terms.append(a)
     return terms[:24]
 
 
@@ -467,10 +500,14 @@ def kb_search(db_path: Path, query: str, *, device_family: str = "", tenant_id: 
 
     with connect(db_path) as db:
         mode = "fts5" if _has_fts(db) else "token_overlap"
-        if mode == "fts5":
-            rows = _search_fts(db, tokens, tenant, family, limit)
-        else:
-            rows = _search_overlap(db, tokens, tenant, family, limit)
+        search = _search_fts if mode == "fts5" else _search_overlap
+        rows = search(db, tokens, tenant, family, limit)
+        # Family is a preference, not a gate: a caller (or the model) naming the wrong family — e.g.
+        # "logal" for a W108 that was ingested under "bentsai" — must not get a false "not in the
+        # manuals" when the passage exists in the SAME tenant. Retry tenant-wide on an empty
+        # family-filtered result. Still tenant-scoped, so no cross-client leakage.
+        if not rows and family:
+            rows = search(db, tokens, tenant, "", limit)
 
     results = [
         {

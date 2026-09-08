@@ -56,7 +56,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "what to look up, in a few words"},
-                "device_family": {"type": "string", "description": "e.g. 'bentsai' if known"},
+                "device_family": {"type": "string", "description": "the printer brand or family if known, e.g. 'logal'"},
                 "error_code": {"type": "string", "description": "an error code if the caller read one"},
             },
             "required": ["query"],
@@ -81,12 +81,20 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 ALLOWED_TOOLS = frozenset(t["name"] for t in TOOL_SCHEMAS)
 
 
+# Per-passage character cap. Every tool result is stored in the Gemini Live context for the REST
+# of the call and re-billed on every subsequent turn, so passage length is a direct, recurring cost.
+# 320 chars (~80 tokens) is enough for one grounded fact the agent reads aloud in a <40-word spoken
+# reply; the old 600 was nearly double that and mostly padding the model never spoke. Measured on a
+# real 4-minute call, tool results were the single fattest slice of the runaway context.
+_PASSAGE_CHARS = 320
+
+
 def _compact_passages(result: dict[str, Any], limit: int = 2) -> list[dict[str, str]]:
     """Trim a kb_search result to the few short, cited passages Gemini needs — nothing more."""
     out = []
     for row in (result.get("results") or [])[:limit]:
         body = str(row.get("body", "")).strip()
-        out.append({"citation": str(row.get("citation", "")), "text": body[:600]})
+        out.append({"citation": str(row.get("citation", "")), "text": body[:_PASSAGE_CHARS]})
     return out
 
 
@@ -145,12 +153,16 @@ class GroundedToolDispatcher:
         if not retrieval.get("found"):
             return {"found": False,
                     "say": "I do not have a manual step for that. Let me arrange an engineer callback."}
-        passages = _compact_passages(retrieval, limit=3)
+        passages = _compact_passages(retrieval, limit=2)
         self.last_evidence_ids = [p["citation"] for p in passages if p["citation"]]
         if self._delegate is not None:
             state = {"symptom": symptom, "model": model, "device_family": family}
             assessment = await self._delegate(state, passages)
             assessment.setdefault("evidence_ids", self.last_evidence_ids)
             return assessment
-        return {"found": True, "passages": passages, "evidence_ids": self.last_evidence_ids,
+        # No-delegate path: return ONLY the single next step, not the full passages array. Diagnose
+        # previously returned both `passages` (2-3 items) AND `next_step` (a copy of passages[0]),
+        # double-billing the same text into the permanent context. The agent speaks one step at a
+        # time (persona rule), so one grounded step + its citations is all it needs to answer.
+        return {"found": True, "evidence_ids": self.last_evidence_ids,
                 "next_step": passages[0]["text"] if passages else ""}

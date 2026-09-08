@@ -1,4 +1,8 @@
-# Integration — how the voice agent plugs into Vantage
+# Legacy integration notes — superseded by the standalone service
+
+> Do not use the in-process/PYTHONPATH instructions below for new deployments. The current service
+> runs from this repository. Vantage integration is Phase 2 over the authenticated HTTP contract in
+> `VANTAGE_TOOL_CONTRACT.md`; this file is retained only to explain the old host integration.
 
 > **Legacy integration map.** This direct module/sys.path integration must not be carried into the
 > standalone S2S service. Target integration is the authenticated remote tool contract in

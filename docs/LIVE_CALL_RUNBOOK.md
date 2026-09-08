@@ -14,7 +14,6 @@ The full configuration surface (every variable, with defaults) is in `../.env.ex
 minimum to place a call:
 
 ```powershell
-$env:PYTHONPATH="..\launch_sprint\service_ops_demo"
 $env:VANTAGE_DB="demo.db"
 $env:SARVAM_API_KEY="..."
 $env:VOBIZ_WEBHOOK_SECRET="a-long-random-secret"

@@ -113,8 +113,89 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(c.context_mode, "text_only_strict")
 
     def test_unconfigured_without_key(self):
-        with patch.dict(os.environ, {"GOOGLE_API_KEY": ""}, clear=False):
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "", "GEMINI_API_KEY": ""}, clear=False):
             self.assertFalse(GeminiLiveConfig.from_env().configured)
+
+    def test_gemini_api_key_alias_configures_live(self):
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "", "GEMINI_API_KEY": "k"}, clear=False):
+            self.assertTrue(GeminiLiveConfig.from_env().configured)
+
+    def test_cycle_knob_defaults_and_reads(self):
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "k", "ONCALL_CONTEXT_MODE": "cycle"},
+                        clear=False):
+            os.environ.pop("ONCALL_CYCLE_TOKENS", None)
+            self.assertEqual(GeminiLiveConfig.from_env().cycle_tokens, 2500)  # sweep-best default
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "k", "ONCALL_CYCLE_TOKENS": "3000"},
+                        clear=False):
+            self.assertEqual(GeminiLiveConfig.from_env().cycle_tokens, 3000)
+
+
+class CycleDecisionTests(unittest.IsolatedAsyncioTestCase):
+    """Guard the CYCLE trigger: a mis-set threshold either never recycles (cost never drops, the
+    ~Rs 4.5/min bug we built this to fix) or recycles every turn (audio dropped so aggressively the
+    call stutters). Exercises the real pipecat subclass with the socket + metrics stubbed, so the
+    decision — and clearing the resume handle so the reseed is TEXT, not a resumed AUDIO session —
+    is asserted without a live call."""
+
+    def _service(self):
+        # The subclass only exists on the live path (pipecat[google]); skip cleanly if absent.
+        try:
+            import pipecat.services.google.gemini_live.llm  # noqa: F401
+        except Exception as exc:  # pragma: no cover - offline dev box without voice deps
+            self.skipTest(f"pipecat[google] not installed: {exc}")
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "dummy-no-connect",
+                                     "ONCALL_CONTEXT_MODE": "cycle", "ONCALL_CYCLE_TOKENS": "2500"},
+                        clear=False):
+            cfg = GeminiLiveConfig.from_env()
+            svc = gemini_live.build_live_service(cfg, build_system_instruction(device="W108"))
+        self.reconnects = []
+
+        async def _fake_reconnect():
+            # Record the handle value AT reconnect time — cycling must have cleared it to None so a
+            # FRESH (text-seeded) session opens instead of resuming the audio one.
+            self.reconnects.append(svc._session_resumption_handle)
+
+        async def _noop_metrics(_tokens):
+            return None
+
+        svc._reconnect = _fake_reconnect
+        svc.start_llm_usage_metrics = _noop_metrics
+        svc.create_task = lambda coro, *a, **k: asyncio.ensure_future(coro)
+        svc._session = object()          # truthy: "connected"
+        svc._disconnecting = False
+        svc._session_resumption_handle = "resume-handle-abc"
+        return svc
+
+    @staticmethod
+    def _usage(prompt_tokens):
+        import types as _t
+        return _t.SimpleNamespace(usage_metadata=_t.SimpleNamespace(
+            prompt_token_count=prompt_tokens, response_token_count=10, total_token_count=prompt_tokens + 10,
+            cached_content_token_count=0, thoughts_token_count=0,
+            prompt_tokens_details=None, response_tokens_details=None, cache_tokens_details=None))
+
+    async def test_below_threshold_does_not_cycle(self):
+        svc = self._service()
+        await svc._handle_msg_usage_metadata(self._usage(1000))
+        await asyncio.sleep(0.02)
+        self.assertEqual(self.reconnects, [])
+        self.assertFalse(svc._cycling)
+
+    async def test_crossing_threshold_recycles_with_handle_cleared(self):
+        svc = self._service()
+        await svc._handle_msg_usage_metadata(self._usage(2600))
+        await asyncio.sleep(0.02)
+        self.assertEqual(len(self.reconnects), 1)          # cycled exactly once
+        self.assertIsNone(self.reconnects[0])              # fresh session, not a resumed audio one
+        self.assertEqual(svc._cycles, 1)
+        self.assertFalse(svc._cycling)                     # flag reset so the next turn can cycle again
+
+    async def test_reentrancy_guard_blocks_double_cycle(self):
+        svc = self._service()
+        svc._cycling = True                                # a cycle already in flight
+        await svc._handle_msg_usage_metadata(self._usage(9999))
+        await asyncio.sleep(0.02)
+        self.assertEqual(self.reconnects, [])              # no second, overlapping recycle
 
 
 class ControllerTests(unittest.TestCase):

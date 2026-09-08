@@ -8,16 +8,14 @@
 #   http access .......... urllib (voice_gateway calls Sarvam by hand — no `requests` dep)
 #   knowledge base ....... sqlite3 + FTS5 (ships with CPython; degrades to token-overlap if absent)
 #   dates ................ datetime.UTC  ← REQUIRES Python 3.11 or newer
-# BUT: these modules import agent_runtime + ai_gateway, which live in the PLATFORM
-#   (../launch_sprint/service_ops_demo/). Running under the platform (app.py) is automatic;
-#   running anything from src/ on its own needs that dir on the path:
-#     set PYTHONPATH=..\launch_sprint\service_ops_demo
+# The small generic agent runtime and provider gateway are vendored in src/, so a fresh clone
+# runs without a Vantage checkout or PYTHONPATH coupling.
 
 # --- The real-time streaming loop (voice_pipecat.py) — INSTALL IN A SEPARATE VENV
 # It downgrades onnxruntime/protobuf, so keep it off the platform's pinned deps.
 #   pip install "pipecat-ai[sarvam,silero,local-smart-turn,websocket]==1.7.0"
 # Pinned to the version this pipeline was assembled and verified against:
-pipecat-ai[sarvam,silero,local-smart-turn,websocket]==1.7.0
+pipecat-ai[google,sarvam,silero,local-smart-turn,websocket]==1.7.0
 
 # --- Runtime configuration (environment variables, never committed) ---
 #   SARVAM_API_KEY ....... Saaras v3 STT + Bulbul streaming TTS

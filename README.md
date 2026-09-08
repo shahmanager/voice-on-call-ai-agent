@@ -1,11 +1,15 @@
 # Voice On-Call AI Agent
 
-An AI **on-call support engineer** for **Bright Office Products (BOP), Mumbai** — a supplier of
-handheld TIJ printers (BENTSAI B10, Logal W108) and their inks/cartridges. A customer calls or
-chats; the agent greets them as **"Shubh"**, understands the problem, **grounds every technical
-answer in the product manuals**, walks them through the fix, logs orders/tickets, and hands off
-to a human when it must. It speaks **English and Hindi**, auto-detecting and following the
-language the caller actually uses.
+A reusable, grounded voice-agent runtime for real phone calls. It is designed to lead a natural
+Indian-English/Hinglish conversation, retrieve evidence silently, stream speech early, remember
+call state, use approved tools, and escalate honestly instead of behaving like a voice search box.
+
+Branch layout:
+
+- `main`: reusable runtime, demo console, and all three selectable voice architectures.
+- `bop`: BOP/Loogal printer profile, source manuals, multimodal-KB pipeline, and client tests;
+  always branched from `main`.
+- Older `master`, `s2s-gemini-live`, and `codex/*` branches are retained as migration history.
 
 It is **not a voice search box.** It is a persona-driven, grounded, tool-using conversational
 agent with hard safety guardrails.
@@ -29,11 +33,11 @@ approvals, durable business actions, and their audit trail. The voice agent may 
 versioned authenticated tool API; it must never import Vantage Python modules, depend on Vantage's
 `sys.path`, share its process, or write Vantage tables directly.
 
-The current `master` implementation still contains transitional in-process imports of
-`agent_runtime.py` and `ai_gateway.py` from `../launch_sprint/service_ops_demo/`. Those imports are
-legacy coupling to remove on the S2S branch—not the intended ownership model. Do not copy the whole
-Vantage runtime into this repository. Replace the coupling with the narrow contract in
-[`docs/VANTAGE_TOOL_CONTRACT.md`](docs/VANTAGE_TOOL_CONTRACT.md).
+The small generic `agent_runtime.py` and `ai_gateway.py` helpers are voice-owned copies so a fresh
+clone runs by itself. No Vantage app, dashboard, business database, or Python package is copied or
+imported. Future business actions use the narrow authenticated HTTP contract in
+[`docs/VANTAGE_TOOL_CONTRACT.md`](docs/VANTAGE_TOOL_CONTRACT.md); that Phase-2 integration is
+deliberately deferred.
 
 ---
 
@@ -50,8 +54,12 @@ voice-on-call-ai-agent/
 │   ├── voice_gateway.py     EARS & MOUTH. Sarvam STT / TTS / translate behind one swappable seam.
 │   ├── oncall_session.py    PER-CALL STATE. Tenant/call isolation and three-call capacity.
 │   ├── reasoner.py          STREAMING LLM. OpenRouter/NVIDIA/Gemini/local behind one contract.
+│   ├── gemini_live.py       NATIVE S2S. Gemini Live setup, tools, and session cycling.
+│   ├── context_checkpoint.py HYBRID MEMORY. Compact text state used when cycling Live sessions.
 │   ├── vobiz_serializer.py  TELEPHONY MEDIA. Vobiz start/media/play/checkpoint/clear protocol.
-│   ├── voice_pipecat.py     THE LIVE CALL. Vobiz ⇄ Pipecat ⇄ grounded brain ⇄ Sarvam.
+│   ├── voice_pipecat.py     THE LIVE CALL. Selectable cascade, sliding S2S, or cycled S2S.
+│   ├── agent_runtime.py     Generic tool validation, approval, tracing, and evaluation runtime.
+│   ├── ai_gateway.py        Generic OpenAI-compatible provider gateway used by the cascade.
 │   └── agent_toolkit.py     TRANSITIONAL. Replace in-process business writes with remote tool calls.
 ├── ui/                    ← browser screens (static, framework-free)
 │   ├── oncall.html/js/css        the Call Simulator (talk to the agent)
@@ -65,16 +73,23 @@ voice-on-call-ai-agent/
     └── PROGRESS_ONCALL.md        the living roadmap: what's built & demoed vs. built-untested vs. planned.
 ```
 
-`agent_runtime.py` and `ai_gateway.py` remain Vantage internals. New S2S code must not import them.
-Voice-owned model delegation uses `src/reasoner.py`; Vantage capabilities arrive as structured
-remote tool results.
+The native S2S path uses `src/reasoner.py` only for optional delegated text work. Vantage
+capabilities arrive later as structured remote tool results; ordinary conversation and KB support
+do not depend on Vantage availability.
 
 ---
 
-## Legacy cascade mental model
+## Selectable architectures
 
-The diagram and quickstart below describe current transitional code. New S2S work follows
-[`docs/S2S_FRIEND_HANDOFF.md`](docs/S2S_FRIEND_HANDOFF.md) and removes Vantage imports.
+| `arch` | Pipeline | Memory strategy |
+|---|---|---|
+| `cascade` | Sarvam Saaras STT → grounded text reasoner → Sarvam Bulbul TTS | structured text state |
+| `sliding` | Gemini Live native audio | one live session with bounded/sliding context |
+| `cycle` | Gemini Live native audio | periodic new session seeded by compact text checkpoint |
+
+Set `ONCALL_VOICE_MODE=cascade` for cascade. For S2S, set
+`ONCALL_VOICE_MODE=gemini_live` and `ONCALL_CONTEXT_MODE=native` or `cycle`. The private browser
+console can choose `arch=cascade|sliding|cycle` per call without changing process-wide state.
 
 ```
    Caller audio ──► STT ──► ┌──────────────────────────────┐ ──► TTS ──► Caller audio
@@ -101,39 +116,26 @@ Full detail in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Quickstart
 
-### 1. Legacy brain + browser demo (no GPU, runs today)
+### 1. Create the isolated voice environment
 
-The brain is pure Python stdlib — **no install needed** beyond Python 3.11+. It talks to an LLM
-and to Sarvam voice via API keys set in the environment.
-
-```bash
-# from the platform dir (which serves the UI and routes the API):
-cd ../launch_sprint/service_ops_demo
-setx SARVAM_API_KEY "..."         # Saaras STT + Bulbul TTS
-setx OPENROUTER_API_KEY "..."     # or point ai_gateway at a local model
-$env:VANTAGE_PORT="8766"; .\.venv\Scripts\python.exe app.py
-# open http://localhost:8766/static/oncall.html   (login: demo / vantage-demo-2026)
-# click "Seed knowledge", then type or hold-to-talk.
-# (app.py loads this folder's src/ via sys.path and serves the screen from its ui/.)
-```
-
-With **no LLM key**, the brain still answers from canned + grounded fallbacks and *says so* —
-it never fakes model output.
-
-### 2. Legacy cascade streaming loop (needs audio + its own venv)
-
-`voice_pipecat.py` is the Vobiz streaming service. It pulls a large dependency tree, so run
-it in a **separate venv** (see the isolation note in the file header):
-
-```bash
-py -3.11 -m venv .venv-voice && .venv-voice\Scripts\activate
+```powershell
+py -3.11 -m venv .venv-voice
+.\.venv-voice\Scripts\Activate.ps1
 pip install -r requirements.txt
-set SARVAM_API_KEY=...  &&  set OPENROUTER_API_KEY=...  &&  set VANTAGE_DB=demo.db
-set VOBIZ_WEBHOOK_SECRET=...  &&  set ONCALL_REASONER_PROVIDER=openrouter
-:: Transitional only: current cascade still needs platform imports. S2S target removes this.
-set PYTHONPATH=..\launch_sprint\service_ops_demo
-python src/voice_pipecat.py        # ws://host:8767/vobiz/media + POST /vobiz/hangup
+Copy-Item .env.example .env       # reference only; export values into the process environment
+$env:SARVAM_API_KEY="..."         # cascade
+$env:OPENROUTER_API_KEY="..."     # cascade reasoner
+$env:GEMINI_API_KEY="..."         # sliding/cycle S2S
+$env:VOBIZ_WEBHOOK_SECRET="..."
+$env:ONCALL_ENABLE_BROWSER_DEMO="1"
+$env:ONCALL_BROWSER_TOKEN="use-a-separate-random-token"
+python src\voice_pipecat.py
 ```
+
+Open `http://localhost:8767/?token=...` for the private direct-microphone console, or configure
+Vobiz at `wss://HOST/vobiz/media`. The service runs entirely from this checkout; no sibling repo or
+custom `PYTHONPATH` is required. With no text-LLM key, the cascade returns grounded deterministic
+fallbacks and says so rather than inventing an answer.
 
 The direct-microphone page on port 8767 is disabled by default. For a private test only, set
 `ONCALL_ENABLE_BROWSER_DEMO=1` and a separate `ONCALL_BROWSER_TOKEN`. The page never receives
