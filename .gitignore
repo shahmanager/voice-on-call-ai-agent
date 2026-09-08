@@ -11,3 +11,6 @@ __pycache__/
 knowledge/artifacts/
 knowledge/indexes/
 knowledge/evaluations/bakeoff/
+knowledge/evaluations/corpus_inventory.json
+knowledge/evaluations/gold_questions.jsonl
+knowledge/evaluations/retrieval_report.json
