@@ -268,7 +268,7 @@ def chat_json(system: str, user: str, *, tier: str = "balanced", max_tokens: int
         "Content-Type": "application/json",
         "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '').strip()}",
         "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://vantage.local"),
-        "X-Title": "Vantage",
+        "X-Title": "Voice On-Call AI Agent",
     }
 
     try:
@@ -312,7 +312,7 @@ def chat_text(system: str, user: str, *, tier: str = "fast", max_tokens: int = 3
         "Content-Type": "application/json",
         "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '').strip()}",
         "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://vantage.local"),
-        "X-Title": "Vantage",
+        "X-Title": "Voice On-Call AI Agent",
     }
     try:
         response = (transport or _http_transport)(f"{base}/chat/completions", headers, body,
@@ -394,7 +394,7 @@ def _openrouter_completion(task: str, facts_json: str, fallback: str, model: str
         "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '').strip()}",
         # OpenRouter attributes traffic with these; they are not credentials.
         "HTTP-Referer": os.environ.get("OPENROUTER_SITE_URL", "https://vantage.local"),
-        "X-Title": "Vantage",
+        "X-Title": "Voice On-Call AI Agent",
     }
     try:
         response = (transport or _http_transport)(f"{base}/chat/completions", headers, body, 45)
@@ -584,5 +584,4 @@ def augment_operator_result(
         "response_id": synthesis.get("response_id"),
     }
     return augmented
-
 
