@@ -14,7 +14,11 @@ from multimodal_ingest import (DoclingParser, IngestError, build_semantic_chunks
 
 def _identity(path: Path) -> tuple[str, str, str]:
     stem = path.stem.lower()
-    family = next((x for x in ("w108", "ea", "ep", "es", "codejet", "ean", "crs", "eim", "em", "t721") if x in stem), "bop")
+    if "ethernet communication protocol" in stem:
+        family = "ec-es-ep"
+    else:
+        # Specific prefixes must precede their shorter parents (EAN before EA, ESN before ES).
+        family = next((x for x in ("codejet", "w108", "t721", "ean", "esn", "eim", "crs", "ea", "ep", "es", "em") if x in stem), "bop")
     model = family.upper()
     version = ""
     for token in stem.replace("(", " ").replace(")", " ").split():
@@ -26,7 +30,7 @@ def _identity(path: Path) -> tuple[str, str, str]:
 
 def inventory(root: Path, output: Path) -> dict:
     rows = []
-    for path in sorted(Path(root).glob("*.docx")):
+    for path in sorted(Path(root).rglob("*.docx")):
         family, model, version = _identity(path)
         manifest = build_source_manifest(path, tenant_id="bop", product_family=family,
                                          model=model, manual_title=path.stem,
@@ -41,7 +45,7 @@ def inventory(root: Path, output: Path) -> dict:
 def ingest(root: Path, knowledge_root: Path, db_path: Path) -> dict:
     reports = []
     parser = DoclingParser()
-    for path in sorted(Path(root).glob("*.docx")):
+    for path in sorted(Path(root).rglob("*.docx")):
         family, model, version = _identity(path)
         manifest = build_source_manifest(path, tenant_id="bop", product_family=family,
                                          model=model, manual_title=path.stem,

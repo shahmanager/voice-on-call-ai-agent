@@ -124,6 +124,7 @@ class DoclingParser:
 
 def extract_docx(source: Path, artifact_dir: Path, *, parser: DocumentParser | None = None) -> dict[str, Any]:
     validate_docx(source)
+    source_digest = _sha256(source)
     artifact_dir = Path(artifact_dir)
     image_dir = artifact_dir / "images"
     image_dir.mkdir(parents=True, exist_ok=True)
@@ -139,7 +140,9 @@ def extract_docx(source: Path, artifact_dir: Path, *, parser: DocumentParser | N
         for name in zf.namelist():
             if not name.startswith("word/media/") or name.endswith("/"):
                 continue
-            image_id = "img-" + hashlib.sha256(name.encode()).hexdigest()[:16]
+            # DOCX media names restart at image1.png in every manual. Include the source digest so
+            # IDs remain stable but cannot collide across documents.
+            image_id = "img-" + hashlib.sha256(f"{source_digest}:{name}".encode()).hexdigest()[:16]
             ext = Path(name).suffix.lower() or ".bin"
             target = image_dir / f"{image_id}{ext}"
             target.write_bytes(zf.read(name))

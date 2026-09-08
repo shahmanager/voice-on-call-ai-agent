@@ -16,6 +16,7 @@ from multimodal_ingest import (
 from visual_enrichment import OcrBox, EnrichmentError, build_visual_record, validate_visual_payload
 from knowledge_models import SemanticChunk
 from knowledge_retrieval import evidence_packet, index_chunks, search_chunks
+from kb_cli import _identity, inventory
 
 
 class MultimodalModelTests(TestCase):
@@ -52,6 +53,16 @@ class DocxIngestTests(TestCase):
             self.assertEqual(len(result["images"]), 1)
             self.assertEqual(result["blocks"][1]["associated_image_ids"], [])
 
+    def test_image_ids_do_not_collide_across_manuals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = self._docx(root)
+            first_id = extract_docx(first, root / "first")["images"][0]["image_id"]
+            with zipfile.ZipFile(first, "a") as zf:
+                zf.writestr("custom/change.txt", "different manual")
+            second_id = extract_docx(first, root / "second")["images"][0]["image_id"]
+            self.assertNotEqual(first_id, second_id)
+
     def test_rejects_corrupt_docx(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(IngestError):
@@ -67,6 +78,21 @@ class DocxIngestTests(TestCase):
             (artifact / "ingest_report.json").write_text(json.dumps({"status": "failed"}))
             with self.assertRaises(IngestError):
                 atomic_publish(artifact, Path(tmp) / "index.sqlite3")
+
+
+class InventoryTests(TestCase):
+    def test_nested_sources_and_specific_product_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "tenant" / "ean" / "1.2"
+            nested.mkdir(parents=True)
+            source = DocxIngestTests()._docx(nested)
+            source.rename(nested / "EAN Operation Manual v1.2.docx")
+            result = inventory(root, root / "inventory.json")
+            self.assertEqual(result["manual_count"], 1)
+            self.assertEqual(result["manifests"][0]["product_family"], "ean")
+            self.assertEqual(_identity(Path("ESN Operation Manual v1.1.docx"))[0], "esn")
+            self.assertEqual(_identity(Path("EC,ES,EP Ethernet Communication Protocol v1.2.docx"))[0], "ec-es-ep")
 
 
 class VisualEnrichmentTests(TestCase):
