@@ -3,6 +3,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
 from knowledge_models import DocumentRecord, SourceManifest, VisualRecord
 from multimodal_ingest import (
@@ -26,7 +27,7 @@ from visual_enrichment import (
 from knowledge_models import SemanticChunk
 from knowledge_retrieval import evidence_packet, index_chunks, search_chunks
 from kb_cli import _identity, inventory
-from enrich_corpus import apply_human_reviews, evaluate_human_gold
+from enrich_corpus import apply_human_reviews, evaluate_human_gold, rebuild_corpus_visuals
 
 
 class MultimodalModelTests(TestCase):
@@ -160,6 +161,24 @@ class InventoryTests(TestCase):
 
 
 class VisualEnrichmentTests(TestCase):
+    def test_corpus_rebuild_accounts_for_each_source_and_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source_root, knowledge = root / "sources", root / "knowledge"
+            source_root.mkdir(); (knowledge / "artifacts" / "doc-1").mkdir(parents=True)
+            source = source_root / "manual.docx"
+            source.write_bytes(b"manual")
+            digest = __import__("hashlib").sha256(source.read_bytes()).hexdigest()
+            document = {"document_id": "doc-1", "manifest": {"sha256": digest}}
+            (knowledge / "artifacts" / "doc-1" / "document.json").write_text(json.dumps(document))
+            with patch("enrich_corpus.rebuild_document_visuals", return_value={
+                "document_id": "doc-1", "pages": 4, "enriched": 4, "failures": [], "status": "candidate",
+            }):
+                report = rebuild_corpus_visuals(source_root, knowledge, use_paddle=False)
+            self.assertEqual(report["manuals"], 1)
+            self.assertEqual(report["pages"], 4)
+            self.assertEqual(report["status"], "machine_complete")
+
     def test_paddleocr_vl_keeps_page_order_labels_and_coordinates(self):
         blocks = normalize_paddleocr_vl({"res": {"parsing_res_list": [
             {"block_id": 8, "block_order": 2, "block_label": "text", "block_content": "Stop Print", "block_bbox": [70, 50, 90, 65]},

@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -69,9 +70,10 @@ def docling_page_context(pdf_path: Path, output_path: Path) -> dict[int, list[st
     except ImportError as exc:
         raise EnrichmentError("Docling is required for page structure") from exc
     options = PdfPipelineOptions()
-    options.images_scale = 2.0
-    options.generate_page_images = True
-    options.generate_picture_images = True
+    # Word-rendered PDFs already carry selectable text; PDFium and Gemini handle page images.
+    options.do_ocr = False
+    options.generate_page_images = False
+    options.generate_picture_images = False
     converter = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
     document = converter.convert(pdf_path).document
     output_path.write_text(json.dumps(document.export_to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -91,7 +93,8 @@ def _page_id(document_id: str, page_no: int, image: Path) -> str:
 
 
 def rebuild_document_visuals(source: Path, artifact_dir: Path, *, limit: int | None = None,
-                             use_gemini: bool = True, use_paddle: bool = True) -> dict[str, Any]:
+                             use_gemini: bool = True, use_paddle: bool = True,
+                             workers: int = 1) -> dict[str, Any]:
     """Build resumable page records. No record is approved automatically."""
     artifact_dir = Path(artifact_dir)
     document_path = artifact_dir / "document.json"
@@ -117,34 +120,110 @@ def rebuild_document_visuals(source: Path, artifact_dir: Path, *, limit: int | N
     records: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     processed = 0
+
+    def checkpoint() -> dict[str, Any]:
+        tmp = record_path.with_suffix(".jsonl.tmp")
+        ordered = sorted(records, key=lambda row: int(row.get("ordinal", 0)))
+        tmp.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in ordered)
+                       + ("\n" if records else ""), encoding="utf-8")
+        tmp.replace(record_path)
+        report = {"document_id": document_id, "pages": len(pages), "enriched": len(records),
+                  "pending_human_review": len(records), "failures": failures, "status": "candidate"}
+        (artifact_dir / "visual_rebuild_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return report
+
+    jobs = []
     for page_no, image in enumerate(pages, 1):
         image_id = _page_id(document_id, page_no, image)
         if image_id in existing:
             records.append(existing[image_id])
             continue
-        if limit is not None and processed >= limit:
+        jobs.append((page_no, image, image_id))
+    if limit is not None:
+        jobs = jobs[:limit]
+
+    def process_page(page_no: int, image: Path, image_id: str, *, isolated: bool = False) -> dict[str, Any]:
+        page_layout = layout
+        page_vision = GeminiStructuredVisionProvider() if isolated and use_gemini else vision
+        boxes = page_layout.extract(image) if page_layout else []
+        payload = page_vision.enrich(image, ocr_boxes=boxes, nearby_text=contexts.get(page_no, []),
+                                    metadata={"documentId": document_id, "page": page_no}) if page_vision else None
+        record = build_visual_record(image_id=image_id, document_id=document_id, image_path=image,
+                                     section="", page=f"p.{page_no}", ordinal=page_no,
+                                     nearby_text=contexts.get(page_no, []), ocr_boxes=boxes, vision=payload,
+                                     provider=page_vision.name if page_vision else page_layout.name if page_layout else "docling",
+                                     provider_version=page_vision.version if page_vision else page_layout.version if page_layout else "")
+        record.image_sha256 = hashlib.sha256(image.read_bytes()).hexdigest()
+        return record.to_dict()
+
+    if workers > 1 and not use_paddle:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(process_page, *job, isolated=True): job[0] for job in jobs}
+            for future in as_completed(futures):
+                try:
+                    records.append(future.result())
+                    processed += 1
+                except Exception as exc:
+                    failures.append({"page": futures[future], "error": f"{type(exc).__name__}: {exc}"})
+                checkpoint()
+    else:
+        for page_no, image, image_id in jobs:
+            try:
+                records.append(process_page(page_no, image, image_id))
+                processed += 1
+            except Exception as exc:
+                failures.append({"page": page_no, "error": f"{type(exc).__name__}: {exc}"})
+            checkpoint()
+    return checkpoint()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def rebuild_corpus_visuals(source_root: Path, knowledge_root: Path, *, use_gemini: bool = True,
+                           use_paddle: bool = True, workers: int = 1) -> dict[str, Any]:
+    """Run every source, checkpointing corpus-level page accounting after each manual."""
+    knowledge_root = Path(knowledge_root)
+    sources = {_file_sha256(path): path for path in Path(source_root).rglob("*.docx")}
+    artifacts = sorted((knowledge_root / "artifacts").glob("*/document.json"))
+    reports, failures = [], []
+    report_path = knowledge_root / "evaluations" / "visual_corpus_report.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def checkpoint() -> dict[str, Any]:
+        pages = sum(int(row.get("pages", 0)) for row in reports)
+        enriched = sum(int(row.get("enriched", 0)) for row in reports)
+        complete = (len(reports) == len(sources) == len(artifacts) and enriched == pages
+                    and not failures and not any(row.get("failures") for row in reports))
+        result = {"status": "machine_complete" if complete else "incomplete",
+                  "sources": len(sources), "artifacts": len(artifacts), "manuals": len(reports),
+                  "pages": pages, "enriched": enriched, "failures": failures, "reports": reports}
+        tmp = report_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(report_path)
+        return result
+
+    for document_path in artifacts:
+        document = json.loads(document_path.read_text(encoding="utf-8"))
+        document_id = document.get("document_id", document_path.parent.name)
+        source = sources.get(document.get("manifest", {}).get("sha256", ""))
+        if not source:
+            failures.append({"document_id": document_id, "error": "source SHA-256 not found"})
+            checkpoint()
             continue
         try:
-            boxes = layout.extract(image) if layout else []
-            payload = vision.enrich(image, ocr_boxes=boxes, nearby_text=contexts.get(page_no, []),
-                                    metadata={"documentId": document_id, "page": page_no}) if vision else None
-            record = build_visual_record(image_id=image_id, document_id=document_id, image_path=image,
-                                         section="", page=f"p.{page_no}", ordinal=page_no,
-                                         nearby_text=contexts.get(page_no, []), ocr_boxes=boxes, vision=payload,
-                                         provider=vision.name if vision else layout.name if layout else "docling",
-                                         provider_version=vision.version if vision else layout.version if layout else "")
-            record.image_sha256 = hashlib.sha256(image.read_bytes()).hexdigest()
-            records.append(record.to_dict())
-            processed += 1
-        except EnrichmentError as exc:
-            failures.append({"page": page_no, "error": str(exc)})
-    tmp = record_path.with_suffix(".jsonl.tmp")
-    tmp.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in records) + ("\n" if records else ""), encoding="utf-8")
-    tmp.replace(record_path)
-    report = {"document_id": document_id, "pages": len(pages), "enriched": len(records),
-              "pending_human_review": len(records), "failures": failures, "status": "candidate"}
-    (artifact_dir / "visual_rebuild_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    return report
+            reports.append(rebuild_document_visuals(source, document_path.parent,
+                                                    use_gemini=use_gemini, use_paddle=use_paddle,
+                                                    workers=workers))
+        except Exception as exc:
+            failures.append({"document_id": document_id, "error": f"{type(exc).__name__}: {exc}"})
+        checkpoint()
+    return checkpoint()
 
 
 def evaluate_human_gold(records_path: Path, gold_path: Path, output_path: Path,
@@ -224,6 +303,13 @@ def main() -> int:
     build.add_argument("--limit", type=int)
     build.add_argument("--no-gemini", action="store_true")
     build.add_argument("--no-paddle", action="store_true")
+    build.add_argument("--workers", type=int, default=1)
+    corpus = sub.add_parser("build-corpus")
+    corpus.add_argument("sources", type=Path)
+    corpus.add_argument("knowledge", type=Path)
+    corpus.add_argument("--no-gemini", action="store_true")
+    corpus.add_argument("--no-paddle", action="store_true")
+    corpus.add_argument("--workers", type=int, default=1)
     evaluate = sub.add_parser("evaluate")
     evaluate.add_argument("records", type=Path)
     evaluate.add_argument("gold", type=Path)
@@ -234,7 +320,12 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "build":
         result = rebuild_document_visuals(args.source, args.artifact, limit=args.limit,
-                                          use_gemini=not args.no_gemini, use_paddle=not args.no_paddle)
+                                          use_gemini=not args.no_gemini, use_paddle=not args.no_paddle,
+                                          workers=max(1, args.workers))
+    elif args.command == "build-corpus":
+        result = rebuild_corpus_visuals(args.sources, args.knowledge,
+                                        use_gemini=not args.no_gemini, use_paddle=not args.no_paddle,
+                                        workers=max(1, args.workers))
     elif args.command == "review":
         result = apply_human_reviews(args.records, args.reviews)
     else:

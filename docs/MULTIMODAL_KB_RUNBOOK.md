@@ -27,6 +27,7 @@ $env:GEMINI_API_KEY = "..."
 $env:ONCALL_VISION_MODELS = "gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash"
 $env:ONCALL_PADDLE_DEVICE = "gpu:0" # recommended; CPU too slow for corpus throughput
 .venv-kb\Scripts\python.exe -m enrich_corpus build <source.docx> knowledge\artifacts\<document-id>
+.venv-kb\Scripts\python.exe -m enrich_corpus build-corpus knowledge\sources\bop knowledge --no-paddle
 ```
 
 Use `--limit 1 --no-paddle` only for Gemini/renderer smoke tests. Not production approval.
@@ -64,4 +65,5 @@ records SHA-256 matches staged corpus, then atomically swaps staging DB into pla
 - Real BOP DOCX rendered to 3-page PDF and ordered 2× PNG pages.
 - Docling parsed page provenance.
 - Gemini structured vision described a real error-table page with exact labels.
-- PaddleOCR-VL dependencies/models installed; CPU inference failed throughput gate. Use GPU batch.
+- PaddleOCR-VL dependencies/models installed; CPU inference failed throughput gate. Current Paddle
+  GPU wheels require compute capability >7.5, so GeForce 940MX cannot run them. Use modern GPU batch.

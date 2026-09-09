@@ -17,3 +17,4 @@ knowledge/evaluations/retrieval_report.json
 knowledge/.visual-smoke/
 knowledge/release/
 knowledge/evaluations/human_*.jsonl
+knowledge/evaluations/visual_corpus_report.json
