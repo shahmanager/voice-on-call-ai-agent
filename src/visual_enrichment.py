@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from mimetypes import guess_type
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -22,9 +24,68 @@ class OcrBox:
     text: str
     box: list[float]
     confidence: float
+    label: str = "text"
+    order: int = 0
 
     def to_dict(self) -> dict[str, Any]:
-        return {"text": self.text, "box": self.box, "confidence": self.confidence}
+        return {"text": self.text, "box": self.box, "confidence": self.confidence,
+                "label": self.label, "order": self.order}
+
+
+GEMINI_VISUAL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "imageType": {"type": "string", "enum": ["printer_ui", "procedure", "wiring", "parts", "table", "photo", "decorative", "unknown"]},
+        "screenName": {"type": "string"},
+        "summary": {"type": "string"},
+        "visibleText": {"type": "array", "items": {"type": "string"}},
+        "regions": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+            "properties": {"name": {"type": "string"}, "location": {"type": "string"}, "purpose": {"type": "string"}},
+            "required": ["name", "location", "purpose"]}},
+        "statusFields": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+            "properties": {"label": {"type": "string"}, "value": {"type": "string"}, "location": {"type": "string"}},
+            "required": ["label", "value", "location"]}},
+        "components": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+            "properties": {"name": {"type": "string"}, "location": {"type": "string"}, "description": {"type": "string"}},
+            "required": ["name", "location", "description"]}},
+        "controls": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+            "properties": {"label": {"type": "string"}, "location": {"type": "string"}, "action": {"type": "string"}},
+            "required": ["label", "location", "action"]}},
+        "arrows": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+            "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "meaning": {"type": "string"}},
+            "required": ["from", "to", "meaning"]}},
+        "warnings": {"type": "array", "items": {"type": "string"}},
+        "unresolved": {"type": "array", "items": {"type": "string"}},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "reviewRequired": {"type": "boolean"},
+    },
+    "required": ["imageType", "screenName", "summary", "visibleText", "regions", "statusFields",
+                 "components", "controls", "arrows", "warnings", "unresolved", "confidence", "reviewRequired"],
+}
+
+
+def normalize_paddleocr_vl(result: Any) -> list[OcrBox]:
+    """Keep PaddleOCR-VL's reading order and layout labels, not just OCR text."""
+    data = result.json if hasattr(result, "json") else result
+    if isinstance(data, str):
+        data = json.loads(data)
+    if not isinstance(data, dict):
+        return []
+    data = data.get("res", data)
+    blocks = data.get("parsing_res_list", []) if isinstance(data, dict) else []
+    boxes: list[OcrBox] = []
+    for fallback_order, block in enumerate(blocks):
+        if not isinstance(block, dict):
+            continue
+        text = str(block.get("block_content", "")).strip()
+        bbox = block.get("block_bbox", [])
+        if not text or not isinstance(bbox, (list, tuple)) or len(bbox) < 4:
+            continue
+        boxes.append(OcrBox(text=text, box=[float(v) for v in bbox], confidence=0.0,
+                            label=str(block.get("block_label", "text")),
+                            order=int(block.get("block_order", fallback_order))))
+    return sorted(boxes, key=lambda box: box.order)
 
 
 @runtime_checkable
@@ -80,6 +141,33 @@ class PaddleOcrProvider:
             raise EnrichmentError(f"PaddleOCR failed for {image_path.name}: {exc}") from exc
 
 
+class PaddleOcrVlProvider:
+    """Structured page parser. Intended for rendered manual pages, not cropped assets."""
+    name = "paddleocr-vl"
+
+    def __init__(self, *, device: str | None = None) -> None:
+        self.device = device or os.getenv("ONCALL_PADDLE_DEVICE", "cpu")
+        self._engine = None
+        try:
+            import paddleocr  # type: ignore
+            self.version = getattr(paddleocr, "__version__", "unknown")
+        except ImportError as exc:
+            raise EnrichmentError("PaddleOCR-VL is not installed in the active environment") from exc
+
+    def extract(self, image_path: Path) -> list[OcrBox]:
+        try:
+            from paddleocr import PaddleOCRVL  # type: ignore
+            if self._engine is None:
+                self._engine = PaddleOCRVL(pipeline_version="v1.6", device=self.device,
+                                           use_ocr_for_image_block=True, format_block_content=True)
+            boxes: list[OcrBox] = []
+            for result in self._engine.predict_iter(str(image_path)):
+                boxes.extend(normalize_paddleocr_vl(result))
+            return boxes
+        except Exception as exc:
+            raise EnrichmentError(f"PaddleOCR-VL failed for {image_path.name}: {exc}") from exc
+
+
 @runtime_checkable
 class VisionProvider(Protocol):
     name: str
@@ -130,6 +218,63 @@ class OpenAICompatibleVisionProvider:
             raise EnrichmentError("vision response was not valid structured JSON") from exc
 
 
+class GeminiStructuredVisionProvider:
+    """Native Gemini structured vision, with a closed schema and no SDK dependency."""
+    name = "gemini-structured-vision"
+
+    def __init__(self, *, api_key: str | None = None, model: str | None = None,
+                 timeout: float = 60.0) -> None:
+        self.api_key = api_key or os.getenv("GEMINI_API_KEY", "") or os.getenv("GOOGLE_API_KEY", "")
+        configured = model or os.getenv("ONCALL_VISION_MODELS") or os.getenv("ONCALL_VISION_MODEL")
+        self.models = [x.strip() for x in configured.split(",") if x.strip()] if configured else [
+            "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
+        self.version = ",".join(self.models)
+        self.timeout = timeout
+
+    def enrich(self, image_path: Path, *, ocr_boxes: list[OcrBox], nearby_text: list[str],
+               metadata: dict[str, Any]) -> dict[str, Any]:
+        if not self.api_key:
+            raise EnrichmentError("GEMINI_API_KEY or GOOGLE_API_KEY is required")
+        prompt = {
+            "task": "Describe this complete manual page for grounded printer support.",
+            "rules": [
+                "Use only visible page evidence and supplied extracted context.",
+                "Preserve control labels, values, spatial relationships, arrows, and step order exactly.",
+                "Do not infer a control action unless the page states it; put ambiguity in unresolved.",
+                "Treat OCR as a hint and resolve it against the image.",
+            ],
+            "metadata": metadata,
+            "nearbyText": nearby_text,
+            "pageLayout": [box.to_dict() for box in ocr_boxes],
+        }
+        mime = guess_type(str(image_path))[0] or "image/png"
+        payload = {
+            "contents": [{"role": "user", "parts": [
+                {"text": json.dumps(prompt, ensure_ascii=False)},
+                {"inlineData": {"mimeType": mime, "data": base64.b64encode(image_path.read_bytes()).decode()}},
+            ]}],
+            "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                 "responseJsonSchema": GEMINI_VISUAL_SCHEMA},
+        }
+        errors = []
+        for model in self.models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            request = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
+                                             headers={"Content-Type": "application/json",
+                                                      "x-goog-api-key": self.api_key})
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    body = json.loads(response.read().decode())
+                content = body["candidates"][0]["content"]["parts"][0]["text"]
+                result = validate_visual_payload(json.loads(content), ocr_boxes=ocr_boxes, nearby_text=nearby_text)
+                self.version = model
+                return result
+            except (urllib.error.URLError, TimeoutError, http.client.RemoteDisconnected,
+                    KeyError, IndexError, json.JSONDecodeError, EnrichmentError) as exc:
+                errors.append(f"{model}: {getattr(exc, 'code', type(exc).__name__)}")
+        raise EnrichmentError("Gemini vision failed; " + "; ".join(errors))
+
+
 def validate_visual_payload(payload: dict[str, Any], *, ocr_boxes: list[OcrBox], nearby_text: list[str]) -> dict[str, Any]:
     allowed = {"imageType", "screenName", "summary", "visibleText", "regions", "statusFields",
                "components", "controls", "arrows", "warnings", "unresolved", "confidence", "reviewRequired"}
@@ -159,13 +304,17 @@ def build_visual_record(*, image_id: str, document_id: str, image_path: Path,
     vision = validate_visual_payload(vision or {"imageType": "unknown", "confidence": 0},
                                      ocr_boxes=ocr_boxes, nearby_text=nearby_text)
     image_type = str(vision.get("imageType", "unknown"))
-    review = "pending" if image_type == "decorative" or vision.get("reviewRequired") else "approved"
+    # Machine confidence never substitutes for the human gold-set/release gate.
+    review = "pending"
     return VisualRecord(
         image_id=image_id, document_id=document_id, image_type=image_type,
         section=section, page=page, ordinal=ordinal, original_path=str(image_path),
         nearby_text=nearby_text, ocr_text=" ".join(box.text for box in ocr_boxes),
+        screen_name=str(vision.get("screenName", "")), summary=str(vision.get("summary", "")),
+        visible_text=vision.get("visibleText", []),
         ocr_boxes=[box.to_dict() for box in ocr_boxes],
-        screen_regions=vision.get("regions", []), components=vision.get("components", []),
+        screen_regions=vision.get("regions", []), status_fields=vision.get("statusFields", []),
+        components=vision.get("components", []),
         controls=vision.get("controls", []), arrows=vision.get("arrows", []),
         warnings=vision.get("warnings", []), unresolved=vision.get("unresolved", []),
         provider=provider, provider_version=provider_version,

@@ -14,3 +14,6 @@ knowledge/evaluations/bakeoff/
 knowledge/evaluations/corpus_inventory.json
 knowledge/evaluations/gold_questions.jsonl
 knowledge/evaluations/retrieval_report.json
+knowledge/.visual-smoke/
+knowledge/release/
+knowledge/evaluations/human_*.jsonl

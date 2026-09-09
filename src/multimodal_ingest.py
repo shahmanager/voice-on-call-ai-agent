@@ -10,8 +10,10 @@ import json
 import mimetypes
 import re
 import shutil
+import sqlite3
 import uuid
 import zipfile
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -212,19 +214,45 @@ def write_artifacts(manifest: SourceManifest, parsed: dict[str, Any], artifact_d
     return artifact_dir
 
 
-def atomic_publish(artifact_dir: Path, index_path: Path) -> None:
+def atomic_publish(artifact_dir: Path, index_path: Path, *, staging_index: Path | None = None) -> None:
     artifact_dir = Path(artifact_dir)
     report_path = artifact_dir / "ingest_report.json"
     document_path = artifact_dir / "document.json"
-    if not report_path.is_file() or not document_path.is_file():
+    corpus_path = artifact_dir / "corpus_manifest.json"
+    release_path = artifact_dir / "release_report.json"
+    if not report_path.is_file() or not (document_path.is_file() or corpus_path.is_file()) or not release_path.is_file():
         raise IngestError("cannot publish incomplete artifact")
     report = json.loads(report_path.read_text(encoding="utf-8"))
     if report.get("status") != "ready":
         raise IngestError("only validated ready artifacts may be published")
-    Path(index_path).parent.mkdir(parents=True, exist_ok=True)
+    release = json.loads(release_path.read_text(encoding="utf-8"))
+    if (release.get("status") != "passed" or release.get("gold_source") != "human"
+            or release.get("unreviewed_visuals") != 0):
+        raise IngestError("human gold-set validation must pass before publication")
+    if corpus_path.is_file():
+        corpus = json.loads(corpus_path.read_text(encoding="utf-8"))
+        if not release.get("records_sha256") or release["records_sha256"] != corpus.get("visual_records_sha256"):
+            raise IngestError("release report does not match staged visual records")
+    if staging_index is None or not Path(staging_index).is_file():
+        raise IngestError("validated staging index is required")
+    try:
+        with closing(sqlite3.connect(staging_index)) as db:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+            if not {"kb_documents", "kb_chunks", "kb_chunks_fts"}.issubset(tables):
+                raise IngestError("staging index has wrong schema")
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise IngestError("staging index failed integrity check")
+            if not db.execute("SELECT EXISTS(SELECT 1 FROM kb_documents)").fetchone()[0]:
+                raise IngestError("staging index is empty")
+    except sqlite3.DatabaseError as exc:
+        raise IngestError("staging index is not a valid SQLite database") from exc
+    index_path = Path(index_path)
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    Path(staging_index).replace(index_path)
     marker = Path(index_path).with_suffix(Path(index_path).suffix + ".manifest")
     tmp = marker.with_suffix(marker.suffix + ".tmp")
-    tmp.write_text(json.dumps({"document_id": report.get("document_id"), "published_at": _now()}), encoding="utf-8")
+    tmp.write_text(json.dumps({"document_id": report.get("document_id"), "published_at": _now(),
+                               "gold_set": release.get("gold_set", "")}), encoding="utf-8")
     tmp.replace(marker)
 
 
@@ -277,4 +305,44 @@ def build_semantic_chunks(parsed: dict[str, Any], manifest: SourceManifest,
             if image_ids or len(" ".join(buffer).split()) > 180:
                 flush("ui_screen" if image_ids else "procedure" if any(re.match(r"\s*\d+[.)]", x) for x in buffer) else "general")
     flush()
+    return chunks
+
+
+def build_visual_chunks(records: list[dict[str, Any]], manifest: SourceManifest) -> list[SemanticChunk]:
+    """Turn only human-approved page understanding into grounded retrieval chunks."""
+    chunks: list[SemanticChunk] = []
+    for record in records:
+        if record.get("review_status") != "approved":
+            continue
+        controls = record.get("controls", [])
+        labels = list(dict.fromkeys(
+            [str(x) for x in record.get("visible_text", []) if str(x).strip()]
+            + [str(x.get("label", "")) for x in controls if isinstance(x, dict) and x.get("label")]
+        ))
+        details = [record.get("screen_name", ""), record.get("summary", "")]
+        details.extend(f"{x.get('name')} ({x.get('location')}): {x.get('purpose')}"
+                       for x in record.get("screen_regions", []) if isinstance(x, dict) and x.get("name"))
+        details.extend(f"{x.get('name')} ({x.get('location')}): {x.get('description')}"
+                       for x in record.get("components", []) if isinstance(x, dict) and x.get("name"))
+        details.extend(f"{x.get('label')}: {x.get('value')}" for x in record.get("status_fields", [])
+                       if isinstance(x, dict) and x.get("label"))
+        details.extend(f"{x.get('label')}: {x.get('action')}" for x in controls
+                       if isinstance(x, dict) and x.get("label"))
+        details.extend(f"Arrow from {x.get('from')} to {x.get('to')}: {x.get('meaning')}"
+                       for x in record.get("arrows", []) if isinstance(x, dict) and x.get("from") and x.get("to"))
+        text = ". ".join(str(x).strip() for x in details if str(x).strip())
+        if not text:
+            continue
+        page = str(record.get("page", ""))
+        chunks.append(SemanticChunk(
+            chunk_id=f"visual-{record['image_id']}", document_id=manifest.document_id,
+            tenant_id=manifest.tenant_id, product_family=manifest.product_family,
+            model=manifest.model, manual_version=manifest.manual_version,
+            chunk_type=str(record.get("image_type", "visual")), text=text,
+            section=str(record.get("screen_name", "")), page=page,
+            ordinal=int(record.get("ordinal", 0)), image_ids=[record["image_id"]],
+            exact_labels=labels, warnings=[str(x) for x in record.get("warnings", [])],
+            citations=[f"{manifest.manual_title}, {page or 'page unknown'}"],
+            review_status="approved",
+        ))
     return chunks

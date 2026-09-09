@@ -71,9 +71,13 @@ class VisualRecord:
     image_sha256: str = ""
     nearby_text: list[str] = field(default_factory=list)
     caption: str = ""
+    screen_name: str = ""
+    summary: str = ""
+    visible_text: list[str] = field(default_factory=list)
     ocr_text: str = ""
     ocr_boxes: list[dict[str, Any]] = field(default_factory=list)
     screen_regions: list[dict[str, Any]] = field(default_factory=list)
+    status_fields: list[dict[str, Any]] = field(default_factory=list)
     components: list[dict[str, Any]] = field(default_factory=list)
     controls: list[dict[str, Any]] = field(default_factory=list)
     arrows: list[dict[str, Any]] = field(default_factory=list)

@@ -11,12 +11,22 @@ from multimodal_ingest import (
     NativeDocxParser,
     atomic_publish,
     build_source_manifest,
+    build_visual_chunks,
     extract_docx,
 )
-from visual_enrichment import OcrBox, EnrichmentError, build_visual_record, validate_visual_payload
+from visual_enrichment import (
+    GEMINI_VISUAL_SCHEMA,
+    GeminiStructuredVisionProvider,
+    OcrBox,
+    EnrichmentError,
+    build_visual_record,
+    normalize_paddleocr_vl,
+    validate_visual_payload,
+)
 from knowledge_models import SemanticChunk
 from knowledge_retrieval import evidence_packet, index_chunks, search_chunks
 from kb_cli import _identity, inventory
+from enrich_corpus import apply_human_reviews, evaluate_human_gold
 
 
 class MultimodalModelTests(TestCase):
@@ -79,6 +89,60 @@ class DocxIngestTests(TestCase):
             with self.assertRaises(IngestError):
                 atomic_publish(artifact, Path(tmp) / "index.sqlite3")
 
+    def test_atomic_publish_requires_human_gold_gate_and_swaps_staging_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "artifact"
+            artifact.mkdir()
+            (artifact / "document.json").write_text("{}")
+            (artifact / "ingest_report.json").write_text(json.dumps({"status": "ready"}))
+            (artifact / "release_report.json").write_text(json.dumps({
+                "status": "passed", "gold_source": "human", "unreviewed_visuals": 0,
+            }))
+            staging = root / "knowledge.staging.sqlite3"
+            manifest = SourceManifest(tenant_id="bop", product_family="w108", model="W108",
+                                      manual_title="W108", sha256="a" * 64, document_id="doc-1")
+            index_chunks(staging, [SemanticChunk(chunk_id="chunk-1", document_id="doc-1",
+                         tenant_id="bop", product_family="w108", model="W108", manual_version="1",
+                         chunk_type="general", text="printer setup")], manifest=manifest.to_dict())
+            live = root / "knowledge.sqlite3"
+            live.write_bytes(b"old-index")
+
+            atomic_publish(artifact, live, staging_index=staging)
+
+            self.assertEqual(live.read_bytes()[:16], b"SQLite format 3\x00")
+            self.assertFalse(staging.exists())
+
+    def test_atomic_publish_rejects_machine_generated_gold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "artifact"
+            artifact.mkdir()
+            (artifact / "document.json").write_text("{}")
+            (artifact / "ingest_report.json").write_text(json.dumps({"status": "ready"}))
+            (artifact / "release_report.json").write_text(json.dumps({
+                "status": "passed", "gold_source": "generated", "unreviewed_visuals": 0,
+            }))
+            staging = root / "staging.sqlite3"
+            staging.write_bytes(b"new-index")
+            with self.assertRaises(IngestError):
+                atomic_publish(artifact, root / "live.sqlite3", staging_index=staging)
+
+    def test_atomic_publish_rejects_corrupt_staging_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "artifact"
+            artifact.mkdir()
+            (artifact / "document.json").write_text("{}")
+            (artifact / "ingest_report.json").write_text(json.dumps({"status": "ready"}))
+            (artifact / "release_report.json").write_text(json.dumps({
+                "status": "passed", "gold_source": "human", "unreviewed_visuals": 0,
+            }))
+            staging = root / "staging.sqlite3"
+            staging.write_bytes(b"not sqlite")
+            with self.assertRaises(IngestError):
+                atomic_publish(artifact, root / "live.sqlite3", staging_index=staging)
+
 
 class InventoryTests(TestCase):
     def test_nested_sources_and_specific_product_names(self):
@@ -96,6 +160,101 @@ class InventoryTests(TestCase):
 
 
 class VisualEnrichmentTests(TestCase):
+    def test_paddleocr_vl_keeps_page_order_labels_and_coordinates(self):
+        blocks = normalize_paddleocr_vl({"res": {"parsing_res_list": [
+            {"block_id": 8, "block_order": 2, "block_label": "text", "block_content": "Stop Print", "block_bbox": [70, 50, 90, 65]},
+            {"block_id": 2, "block_order": 1, "block_label": "image", "block_content": "Print interface", "block_bbox": [10, 10, 60, 45]},
+        ]}})
+        self.assertEqual([box.text for box in blocks], ["Print interface", "Stop Print"])
+        self.assertEqual(blocks[1].box, [70.0, 50.0, 90.0, 65.0])
+        self.assertEqual(blocks[0].label, "image")
+
+    def test_gemini_schema_rejects_free_form_top_level_fields(self):
+        self.assertFalse(GEMINI_VISUAL_SCHEMA["additionalProperties"])
+        self.assertIn("controls", GEMINI_VISUAL_SCHEMA["properties"])
+
+    def test_gemini_uses_current_flash_models_not_retired_2_5(self):
+        provider = GeminiStructuredVisionProvider(api_key="test")
+        self.assertEqual(provider.models, ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"])
+        self.assertNotIn("2.5", " ".join(provider.models))
+
+    def test_machine_enrichment_never_self_approves(self):
+        record = build_visual_record(
+            image_id="page-1", document_id="doc-1", image_path=Path("page.png"),
+            section="Print interface", page="p.1", ordinal=1,
+            nearby_text=["Click Start Print"],
+            ocr_boxes=[OcrBox("Start Print", [1, 2, 3, 4], 0.99)],
+            vision={"imageType": "printer_ui", "visibleText": ["Start Print"],
+                    "confidence": 0.99, "reviewRequired": False},
+            provider="gemini", provider_version="gemini-2.5-flash",
+        )
+        self.assertEqual(record.review_status, "pending")
+
+    def test_only_human_approved_visuals_become_retrievable_chunks(self):
+        manifest = SourceManifest(tenant_id="bop", product_family="w108", model="W108",
+                                  manual_title="W108 manual", sha256="a" * 64, document_id="doc-1")
+        pending = {"image_id": "page-1", "document_id": "doc-1", "review_status": "pending",
+                   "page": "p.1", "summary": "Start screen", "visible_text": ["Start Print"]}
+        approved = dict(pending, image_id="page-2", page="p.2", review_status="approved",
+                        screen_regions=[{"name": "Button area", "location": "right", "purpose": "print controls"}])
+        chunks = build_visual_chunks([pending, approved], manifest)
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0].exact_labels, ["Start Print"])
+        self.assertEqual(chunks[0].citations, ["W108 manual, p.2"])
+        self.assertIn("Button area (right): print controls", chunks[0].text)
+
+    def test_human_gold_fails_closed_below_required_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records = root / "records.jsonl"
+            gold = root / "gold.jsonl"
+            output = root / "release.json"
+            records.write_text(json.dumps({"image_id": "page-1", "image_type": "printer_ui",
+                                           "visible_text": ["Start Print"], "review_status": "approved"}) + "\n")
+            gold.write_text(json.dumps({"image_id": "page-1", "expected_image_type": "printer_ui",
+                                        "expected_labels": ["Start Print"]}) + "\n")
+            report = evaluate_human_gold(records, gold, output, minimum_examples=2)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["label_accuracy"], 1.0)
+
+    def test_human_gold_requires_reviewed_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records, gold, output = root / "records.jsonl", root / "gold.jsonl", root / "release.json"
+            records.write_text(json.dumps({"image_id": "page-1", "image_type": "printer_ui",
+                                           "visible_text": ["Start Print"], "review_status": "pending"}) + "\n")
+            gold.write_text(json.dumps({"image_id": "page-1", "expected_image_type": "printer_ui",
+                                        "expected_labels": ["Start Print"]}) + "\n")
+            report = evaluate_human_gold(records, gold, output, minimum_examples=1)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["review_errors"], 1)
+
+    def test_review_file_can_correct_then_approve_a_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records, reviews = root / "records.jsonl", root / "reviews.jsonl"
+            records.write_text(json.dumps({"image_id": "page-1", "summary": "wrong", "review_status": "pending"}) + "\n")
+            reviews.write_text(json.dumps({"image_id": "page-1", "decision": "approved", "reviewed_by": "DS",
+                                           "corrections": {"summary": "Print interface"}}) + "\n")
+            result = apply_human_reviews(records, reviews)
+            updated = json.loads(records.read_text().strip())
+            self.assertEqual(result["approved"], 1)
+            self.assertEqual(updated["summary"], "Print interface")
+            self.assertEqual(updated["review_status"], "approved")
+
+    def test_gold_rejects_wrong_spatial_relationship(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records, gold, output = root / "records.jsonl", root / "gold.jsonl", root / "release.json"
+            records.write_text(json.dumps({"image_id": "page-1", "image_type": "printer_ui",
+                                           "visible_text": ["Start Print"], "review_status": "approved",
+                                           "controls": [{"label": "Start Print", "location": "right", "action": "starts printing"}]}) + "\n")
+            gold.write_text(json.dumps({"image_id": "page-1", "expected_image_type": "printer_ui",
+                                        "expected_labels": ["Start Print"],
+                                        "expected_fields": {"controls": [{"label": "Start Print", "location": "left"}]}}) + "\n")
+            report = evaluate_human_gold(records, gold, output, minimum_examples=1, minimum_spatial_examples=1)
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["structure_errors"], 1)
     def test_ocr_disagreement_and_numeric_claim_require_review(self):
         boxes = [OcrBox("Start Print", [0, 0, 10, 10], 0.99)]
         payload = validate_visual_payload({"imageType": "printer_ui", "visibleText": ["Start Print", "120"], "confidence": 0.7}, ocr_boxes=boxes, nearby_text=[])

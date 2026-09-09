@@ -1,0 +1,6 @@
+# Separate offline/manual-ingestion environment; never install into the voice runtime.
+docling==2.124.0
+paddleocr==3.7.0
+paddlex[ocr]==3.7.2
+paddlepaddle==3.3.1
+pypdfium2==5.10.1
