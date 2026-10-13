@@ -1,0 +1,7 @@
+# Downloaded corpora, model caches, audio and intermediate scores are reproducible from the
+# scripts; only code and the small result tables/figures are tracked.
+.venv/
+data/
+cache/
+audio/
+models/
