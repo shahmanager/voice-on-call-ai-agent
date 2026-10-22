@@ -317,7 +317,8 @@ def seed_scores(rows, pattern, variant, metric, qids):
         return None, []
     return np.mean(runs, axis=0), [float(r.mean()) for r in runs]
 FT_LABEL = {"zero": "zero-shot (MS MARCO)", "clean": "FT clean (control)", "noisy": "FT noisy",
-            "mixed": "FT mixed"}
+            "mixed": "FT mixed", "distill": "FT distill (Part 2)"}
+VARIANTS = ("clean", "noisy", "mixed", "distill")
 
 
 def finetune_table():
@@ -347,7 +348,7 @@ def finetune_table():
                 nd = {"zero": per_query(rows, "BM25 > ce-l6 @25", "ndcg@10", qids)}
                 hit = {"zero": per_query(rows, "BM25 > ce-l6 @25", "hit@1", qids)}
                 spread = {"zero": [float(nd["zero"].mean())]}
-                for v in ("clean", "noisy", "mixed"):
+                for v in VARIANTS:
                     score, per_seed = seed_scores(rows, pattern, v, "ndcg@10", qids)
                     if score is not None:
                         nd[v], spread[v] = score, per_seed
@@ -356,7 +357,7 @@ def finetune_table():
                     continue
                 tests = {f"{v}|zero": stats.randomization_test(nd[v], nd["zero"]) for v in nd if v != "zero"}
                 tests.update({f"{v}|clean": stats.randomization_test(nd[v], nd["clean"])
-                              for v in ("noisy", "mixed") if v in nd and "clean" in nd})
+                              for v in ("noisy", "mixed", "distill") if v in nd and "clean" in nd})
                 adj = stats.holm(tests)
                 for v in nd:
                     marks = ("†" if adj.get(f"{v}|zero", 1) < 0.05 else "") + \
@@ -364,7 +365,7 @@ def finetune_table():
                     sd = f"{np.std(spread[v], ddof=1):.4f}" if len(spread[v]) > 1 else "—"
                     d_zero = "—" if v == "zero" else f"{nd[v].mean() - nd['zero'].mean():+.4f}"
                     d_clean = (f"{nd[v].mean() - nd['clean'].mean():+.4f}"
-                               if v in ("noisy", "mixed") and "clean" in nd else "—")
+                               if v in ("noisy", "mixed", "distill") and "clean" in nd else "—")
                     n = "—" if v == "zero" else str(len(spread[v]))
                     lines.append(f"| {name} | {FT_LABEL[v]} | {n} | {nd[v].mean():.4f}{marks} | {sd} | "
                                  f"{hit[v].mean():.4f} | {d_zero} | {d_clean} |")
@@ -372,7 +373,9 @@ def finetune_table():
         lines += [f"\n**Macro-average over datasets, protocol {proto[:1]} (nDCG@10)**\n",
                   "| Reranker | " + " | ".join(COND_LABEL[c] for c in CONDS) + " | Text→telephone drop |",
                   "|---|" + "---|" * (len(CONDS) + 1)]
-        for v in ("zero", "clean", "noisy", "mixed"):
+        for v in ("zero",) + VARIANTS:
+            if not any((proto, c, v) in macro for c in CONDS):
+                continue
             vals = [np.mean(macro[(proto, c, v)]) if (proto, c, v) in macro else float("nan") for c in CONDS]
             drop = (vals[2] - vals[0]) / vals[0] * 100 if all(np.isfinite([vals[0], vals[2]])) else float("nan")
             lines.append(f"| {FT_LABEL[v]} | " + " | ".join(f"{x:.4f}" for x in vals) + f" | {drop:+.1f}% |")

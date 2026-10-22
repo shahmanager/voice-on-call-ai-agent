@@ -214,14 +214,17 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | scifact | FT clean (control) | 3 | 0.6893 | 0.0031 | 0.5733 | +0.0156 | — |
 | scifact | FT noisy | 3 | 0.6846 | 0.0097 | 0.5767 | +0.0110 | -0.0047 |
 | scifact | FT mixed | 3 | 0.6841 | 0.0095 | 0.5722 | +0.0104 | -0.0052 |
+| scifact | FT distill (Part 2) | 3 | 0.6833 | 0.0012 | 0.5833 | +0.0096 | -0.0060 |
 | nfcorpus | zero-shot (MS MARCO) | — | 0.3307 | — | 0.4985 | — | — |
 | nfcorpus | FT clean (control) | 3 | 0.2821† | 0.0043 | 0.3591 | -0.0486 | — |
 | nfcorpus | FT noisy | 3 | 0.3082†‡ | 0.0196 | 0.4262 | -0.0225 | +0.0261 |
 | nfcorpus | FT mixed | 3 | 0.3034†‡ | 0.0239 | 0.4149 | -0.0273 | +0.0213 |
+| nfcorpus | FT distill (Part 2) | 3 | 0.3293‡ | 0.0007 | 0.4964 | -0.0014 | +0.0473 |
 | fiqa | zero-shot (MS MARCO) | — | 0.3046 | — | 0.3148 | — | — |
 | fiqa | FT clean (control) | 3 | 0.3054 | 0.0030 | 0.3133 | +0.0008 | — |
 | fiqa | FT noisy | 3 | 0.3057 | 0.0013 | 0.3117 | +0.0010 | +0.0002 |
 | fiqa | FT mixed | 3 | 0.3058 | 0.0011 | 0.3092 | +0.0012 | +0.0004 |
+| fiqa | FT distill (Part 2) | 3 | 0.3065 | 0.0018 | 0.3128 | +0.0018 | +0.0010 |
 
 **ASR wideband**
 
@@ -231,14 +234,17 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | scifact | FT clean (control) | 3 | 0.5943 | 0.0055 | 0.4944 | +0.0002 | — |
 | scifact | FT noisy | 3 | 0.5979 | 0.0033 | 0.4989 | +0.0038 | +0.0036 |
 | scifact | FT mixed | 3 | 0.5960 | 0.0061 | 0.4944 | +0.0020 | +0.0017 |
+| scifact | FT distill (Part 2) | 3 | 0.6029 | 0.0012 | 0.5156 | +0.0088 | +0.0086 |
 | nfcorpus | zero-shot (MS MARCO) | — | 0.2589 | — | 0.3653 | — | — |
 | nfcorpus | FT clean (control) | 3 | 0.2127† | 0.0030 | 0.2611 | -0.0462 | — |
 | nfcorpus | FT noisy | 3 | 0.2365†‡ | 0.0195 | 0.3055 | -0.0224 | +0.0238 |
 | nfcorpus | FT mixed | 3 | 0.2334†‡ | 0.0227 | 0.3003 | -0.0255 | +0.0207 |
+| nfcorpus | FT distill (Part 2) | 3 | 0.2584‡ | 0.0005 | 0.3653 | -0.0005 | +0.0457 |
 | fiqa | zero-shot (MS MARCO) | — | 0.2824 | — | 0.3009 | — | — |
 | fiqa | FT clean (control) | 3 | 0.2768 | 0.0020 | 0.2850 | -0.0056 | — |
 | fiqa | FT noisy | 3 | 0.2795 | 0.0025 | 0.2896 | -0.0029 | +0.0027 |
 | fiqa | FT mixed | 3 | 0.2790 | 0.0030 | 0.2865 | -0.0034 | +0.0022 |
+| fiqa | FT distill (Part 2) | 3 | 0.2838 | 0.0009 | 0.3014 | +0.0014 | +0.0070 |
 
 **ASR telephone**
 
@@ -248,14 +254,17 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | scifact | FT clean (control) | 3 | 0.4901 | 0.0029 | 0.3889 | -0.0186 | — |
 | scifact | FT noisy | 3 | 0.5072 | 0.0054 | 0.4100 | -0.0016 | +0.0171 |
 | scifact | FT mixed | 3 | 0.5053 | 0.0088 | 0.4067 | -0.0034 | +0.0152 |
+| scifact | FT distill (Part 2) | 3 | 0.5160 | 0.0019 | 0.4244 | +0.0072 | +0.0258 |
 | nfcorpus | zero-shot (MS MARCO) | — | 0.1574 | — | 0.2291 | — | — |
 | nfcorpus | FT clean (control) | 3 | 0.1228† | 0.0019 | 0.1538 | -0.0346 | — |
 | nfcorpus | FT noisy | 3 | 0.1387†‡ | 0.0164 | 0.1785 | -0.0188 | +0.0159 |
 | nfcorpus | FT mixed | 3 | 0.1371†‡ | 0.0178 | 0.1734 | -0.0204 | +0.0143 |
+| nfcorpus | FT distill (Part 2) | 3 | 0.1560‡ | 0.0003 | 0.2270 | -0.0015 | +0.0332 |
 | fiqa | zero-shot (MS MARCO) | — | 0.2259 | — | 0.2469 | — | — |
 | fiqa | FT clean (control) | 3 | 0.2115† | 0.0045 | 0.2140 | -0.0144 | — |
 | fiqa | FT noisy | 3 | 0.2189†‡ | 0.0063 | 0.2274 | -0.0069 | +0.0074 |
 | fiqa | FT mixed | 3 | 0.2196†‡ | 0.0065 | 0.2284 | -0.0063 | +0.0081 |
+| fiqa | FT distill (Part 2) | 3 | 0.2267‡ | 0.0009 | 0.2443 | +0.0008 | +0.0152 |
 
 **Macro-average over datasets, protocol A (nDCG@10)**
 
@@ -265,6 +274,7 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | FT clean (control) | 0.4256 | 0.3613 | 0.2748 | -35.4% |
 | FT noisy | 0.4328 | 0.3713 | 0.2883 | -33.4% |
 | FT mixed | 0.4311 | 0.3695 | 0.2873 | -33.4% |
+| FT distill (Part 2) | 0.4397 | 0.3817 | 0.2995 | -31.9% |
 
 ### Protocol B. fixed budget (3 epochs)
 
@@ -277,14 +287,17 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | scifact | FT clean (control) | 3 | 0.6861 | 0.0042 | 0.5667 | +0.0124 | — |
 | scifact | FT noisy | 3 | 0.6857 | 0.0067 | 0.5700 | +0.0120 | -0.0004 |
 | scifact | FT mixed | 3 | 0.6891 | 0.0036 | 0.5778 | +0.0154 | +0.0030 |
+| scifact | FT distill (Part 2) | 3 | 0.6828 | 0.0021 | 0.5833 | +0.0091 | -0.0033 |
 | nfcorpus | zero-shot (MS MARCO) | — | 0.3307 | — | 0.4985 | — | — |
 | nfcorpus | FT clean (control) | 3 | 0.2758† | 0.0036 | 0.3426 | -0.0549 | — |
 | nfcorpus | FT noisy | 3 | 0.2866†‡ | 0.0076 | 0.3591 | -0.0441 | +0.0108 |
 | nfcorpus | FT mixed | 3 | 0.2846†‡ | 0.0075 | 0.3550 | -0.0461 | +0.0088 |
+| nfcorpus | FT distill (Part 2) | 3 | 0.3291‡ | 0.0005 | 0.4943 | -0.0016 | +0.0533 |
 | fiqa | zero-shot (MS MARCO) | — | 0.3046 | — | 0.3148 | — | — |
 | fiqa | FT clean (control) | 3 | 0.3029 | 0.0052 | 0.3056 | -0.0018 | — |
 | fiqa | FT noisy | 3 | 0.3015 | 0.0052 | 0.2999 | -0.0032 | -0.0014 |
 | fiqa | FT mixed | 3 | 0.3050 | 0.0029 | 0.3066 | +0.0004 | +0.0021 |
+| fiqa | FT distill (Part 2) | 3 | 0.3065 | 0.0018 | 0.3128 | +0.0019 | +0.0037 |
 
 **ASR wideband**
 
@@ -293,15 +306,18 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | scifact | zero-shot (MS MARCO) | — | 0.5941 | — | 0.4900 | — | — |
 | scifact | FT clean (control) | 3 | 0.5845 | 0.0121 | 0.4778 | -0.0095 | — |
 | scifact | FT noisy | 3 | 0.5922 | 0.0070 | 0.4867 | -0.0019 | +0.0077 |
-| scifact | FT mixed | 3 | 0.5941‡ | 0.0076 | 0.4933 | +0.0000 | +0.0096 |
+| scifact | FT mixed | 3 | 0.5941 | 0.0076 | 0.4933 | +0.0000 | +0.0096 |
+| scifact | FT distill (Part 2) | 3 | 0.6027 | 0.0014 | 0.5144 | +0.0086 | +0.0181 |
 | nfcorpus | zero-shot (MS MARCO) | — | 0.2589 | — | 0.3653 | — | — |
 | nfcorpus | FT clean (control) | 3 | 0.2079† | 0.0021 | 0.2518 | -0.0510 | — |
 | nfcorpus | FT noisy | 3 | 0.2165†‡ | 0.0068 | 0.2601 | -0.0423 | +0.0087 |
 | nfcorpus | FT mixed | 3 | 0.2160†‡ | 0.0087 | 0.2580 | -0.0429 | +0.0081 |
+| nfcorpus | FT distill (Part 2) | 3 | 0.2586‡ | 0.0008 | 0.3653 | -0.0003 | +0.0507 |
 | fiqa | zero-shot (MS MARCO) | — | 0.2824 | — | 0.3009 | — | — |
 | fiqa | FT clean (control) | 3 | 0.2738 | 0.0048 | 0.2773 | -0.0086 | — |
 | fiqa | FT noisy | 3 | 0.2737 | 0.0062 | 0.2788 | -0.0087 | -0.0001 |
 | fiqa | FT mixed | 3 | 0.2763 | 0.0044 | 0.2788 | -0.0061 | +0.0025 |
+| fiqa | FT distill (Part 2) | 3 | 0.2841 | 0.0006 | 0.3020 | +0.0017 | +0.0103 |
 
 **ASR telephone**
 
@@ -311,14 +327,17 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | scifact | FT clean (control) | 3 | 0.4872 | 0.0121 | 0.3867 | -0.0215 | — |
 | scifact | FT noisy | 3 | 0.5035‡ | 0.0071 | 0.4000 | -0.0053 | +0.0163 |
 | scifact | FT mixed | 3 | 0.5033‡ | 0.0074 | 0.3978 | -0.0055 | +0.0161 |
+| scifact | FT distill (Part 2) | 3 | 0.5146 | 0.0022 | 0.4211 | +0.0058 | +0.0274 |
 | nfcorpus | zero-shot (MS MARCO) | — | 0.1574 | — | 0.2291 | — | — |
 | nfcorpus | FT clean (control) | 3 | 0.1198† | 0.0012 | 0.1445 | -0.0376 | — |
 | nfcorpus | FT noisy | 3 | 0.1240†‡ | 0.0027 | 0.1373 | -0.0334 | +0.0042 |
 | nfcorpus | FT mixed | 3 | 0.1251†‡ | 0.0035 | 0.1414 | -0.0323 | +0.0053 |
+| nfcorpus | FT distill (Part 2) | 3 | 0.1559‡ | 0.0002 | 0.2250 | -0.0016 | +0.0361 |
 | fiqa | zero-shot (MS MARCO) | — | 0.2259 | — | 0.2469 | — | — |
 | fiqa | FT clean (control) | 3 | 0.2045† | 0.0100 | 0.2016 | -0.0213 | — |
 | fiqa | FT noisy | 3 | 0.2095†‡ | 0.0063 | 0.2078 | -0.0163 | +0.0050 |
 | fiqa | FT mixed | 3 | 0.2107†‡ | 0.0052 | 0.2078 | -0.0152 | +0.0061 |
+| fiqa | FT distill (Part 2) | 3 | 0.2274‡ | 0.0004 | 0.2459 | +0.0015 | +0.0228 |
 
 **Macro-average over datasets, protocol B (nDCG@10)**
 
@@ -328,6 +347,7 @@ nDCG@10 is the mean over seeds of per-query scores; ± is the standard deviation
 | FT clean (control) | 0.4216 | 0.3554 | 0.2705 | -35.8% |
 | FT noisy | 0.4246 | 0.3608 | 0.2790 | -34.3% |
 | FT mixed | 0.4262 | 0.3621 | 0.2797 | -34.4% |
+| FT distill (Part 2) | 0.4395 | 0.3818 | 0.2993 | -31.9% |
 
 ## Seen vs unseen speaker voice (ASR conditions, BM25 top-25, nDCG@10)
 

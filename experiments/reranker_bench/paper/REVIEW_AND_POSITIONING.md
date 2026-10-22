@@ -192,3 +192,20 @@ BM25, dense embeddings, cross-encoders, ASR error analysis (CO2–CO4).
 *Standard references used but not re-fetched in this review* (BEIR, Nogueira & Cho, Whisper, RRF,
 BGE, MiniLM, Smucker et al. significance testing): confirm bibliographic details on DBLP before
 submission.
+
+## 5. Literature update for Part 3 (searched 21 Oct 2026)
+
+No 2025–2026 work was found that fine-tunes or distils a cross-encoder reranker on ASR errors,
+or that evaluates rerankers on real dialectal spoken queries. New related work to cite:
+
+- Y. Chen et al., "VoiceBench: Benchmarking LLM-based voice assistants," TACL 2025 — uses SD-QA;
+  Indian English degrades every voice assistant, more on real than on synthetic accents.
+- "Out of Style: RAG's fragility to linguistic variation," arXiv:2504.08231, 2025 — re-ranking
+  helps most on rewritten queries (text variation, not speech).
+- DUPAR, arXiv:2609.18042, 2026 — conversational spoken retrieval; notes ASR error propagation
+  in cascaded transcript-based pipelines.
+- S. Shon et al., "SLUE Phase-2," ACL 2023 — SLUE-SQA-5 real-speech questions (Part 3 test set).
+- C.-J. Lin et al., "SpeechDPR," ICASSP 2024 — end-to-end spoken passage retrieval on SLUE-SQA-5.
+- Y. Wu et al., "HeySQuAD," arXiv:2304.13689 — Part 3 real-speech training data.
+- J. Chen et al., "BGE M3-Embedding," Findings of ACL 2024 (bge-reranker-v2-m3) — Part 3 modern reranker.
+- T. Javed et al., "Svarah," Interspeech 2023 — Indian-accented English ASR benchmark.

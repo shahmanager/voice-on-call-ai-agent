@@ -8,6 +8,7 @@ Usage: select_models.py [seed ...]. Prints the unique model tags for run_bench.p
 """
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -16,8 +17,9 @@ logs = HERE / "results" / "training"
 seeds = sys.argv[1:] or ["0"]
 models = ["ce-l6"]
 aliases = json.loads((logs / "aliases.json").read_text()) if (logs / "aliases.json").exists() else {}
+variants = os.environ.get("VARIANTS", "clean noisy mixed").split()
 for seed in seeds:
-  for variant in ("clean", "noisy", "mixed"):
+  for variant in variants:
     log = json.loads((logs / f"ft-{variant}-s{seed}.json").read_text())
     best, last = f"ft-{variant}-s{seed}", f"ft-{variant}-s{seed}-last"
     if log["best_epoch"] == 0:

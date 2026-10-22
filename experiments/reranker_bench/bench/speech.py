@@ -79,16 +79,64 @@ def telephone(speech: np.ndarray, others: list[np.ndarray], seed: int) -> np.nda
 
 
 class Recognizer:
-    def __init__(self, model: str = "base.en"):
+    def __init__(self, model: str = "base.en", device: str = "cpu"):
+        """Part 1 and 2 ran on CPU int8. Part 3 transcribes far more audio, so on a GPU it uses
+        float16 with the same model, decoding settings and greedy search."""
         from faster_whisper import WhisperModel
         self.name = model
-        self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=4)
+        if device == "cuda":
+            self.model = WhisperModel(model, device="cuda", compute_type="float16")
+        else:
+            self.model = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=4)
 
     def __call__(self, audio: np.ndarray) -> str:
         segments, _ = self.model.transcribe(audio, language="en", beam_size=1,
                                             condition_on_previous_text=False,
                                             without_timestamps=True)
         return " ".join(segment.text for segment in segments).strip()
+
+
+def load_audio(raw: bytes) -> np.ndarray:
+    """Any WAV/FLAC/OGG byte string -> mono float32 at 16 kHz."""
+    import io
+    import soundfile as sf
+    audio, rate = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
+    audio = audio.mean(axis=1)
+    if rate != RATE:
+        from math import gcd
+        g = gcd(int(rate), RATE)
+        audio = resample_poly(audio, RATE // g, int(rate) // g).astype(np.float32)
+    return audio
+
+
+# Open-source TTS for Part 3 (runs on Linux/Kaggle, unlike macOS `say`): Piper voices, two US and
+# two UK English, rotated per query exactly like the Part 1 voices.
+PIPER_VOICES = ("en_US-lessac-medium", "en_US-amy-medium", "en_GB-alan-medium", "en_GB-jenny_dioco-medium")
+_piper: dict = {}
+
+
+def piper_voice_for(qid: str) -> str:
+    return PIPER_VOICES[zlib.crc32(qid.encode()) % len(PIPER_VOICES)]
+
+
+def synthesize_piper(text: str, voice: str) -> np.ndarray:
+    """Text -> mono float32 at 16 kHz with a Piper voice (downloaded once from rhasspy/piper-voices)."""
+    import io
+    if voice not in _piper:
+        from huggingface_hub import hf_hub_download
+        from piper import PiperVoice
+        lang, name, quality = voice.split("-")
+        sub = f"{lang.split('_')[0]}/{lang}/{name}/{quality}/{voice}.onnx"
+        onnx = hf_hub_download("rhasspy/piper-voices", sub)
+        hf_hub_download("rhasspy/piper-voices", sub + ".json")
+        _piper[voice] = PiperVoice.load(onnx)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as handle:
+        if hasattr(_piper[voice], "synthesize_wav"):
+            _piper[voice].synthesize_wav(text, handle)
+        else:                                   # piper-tts < 1.3
+            _piper[voice].synthesize(text, handle)
+    return load_audio(buf.getvalue())
 
 
 _NORM = re.compile(r"[^a-z0-9' ]+")

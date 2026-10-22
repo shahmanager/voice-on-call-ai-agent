@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -19,6 +20,9 @@ MODELS = {
     "ce-l6": ("cross-encoder/ms-marco-MiniLM-L-6-v2", oncall_reranker.MAX_LENGTH),    # 22.7M
     "ce-l12": ("cross-encoder/ms-marco-MiniLM-L-12-v2", oncall_reranker.MAX_LENGTH),  # 33.4M
     "ce-l6-512": ("cross-encoder/ms-marco-MiniLM-L-6-v2", 512),
+    # Part 3: modern rerankers, same 256-token input budget so only the model differs.
+    "bge-base": ("BAAI/bge-reranker-base", oncall_reranker.MAX_LENGTH),               # 278M
+    "bge-m3": ("BAAI/bge-reranker-v2-m3", oncall_reranker.MAX_LENGTH),                # 568M
 }
 
 
@@ -38,6 +42,10 @@ class CrossEncoderScorer:
         self.tag = tag
         checkpoint, max_length = resolve(tag)
         self.model = CrossEncoder(checkpoint, max_length=max_length, device=device or best_device())
+        # BENCH_FP16=1 halves inference cost on a GPU. Used only for the SD-QA runs, so every model
+        # in one table shares one precision; the Part 1 BEIR tables stay fp32.
+        if os.environ.get("BENCH_FP16") == "1" and str(self.model.device).startswith("cuda"):
+            self.model.model.half()
 
     def __call__(self, query: str, texts: list[str]) -> np.ndarray:
         if not texts:
