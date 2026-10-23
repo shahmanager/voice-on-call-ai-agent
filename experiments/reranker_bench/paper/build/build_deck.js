@@ -408,8 +408,8 @@ section("Conclusion");
   txt(s, [
     { text: "Training speech is synthetic; real speech is test-only", options: { bullet: { indent: 14 }, breakLine: true } },
     { text: "Different ASR in Part 1 (Whisper) and Part 2 (Google, 2021)", options: { bullet: { indent: 14 }, breakLine: true } },
-    { text: "Small training set (1,184 queries); one reranker family", options: { bullet: { indent: 14 }, breakLine: true } },
-    { text: "Distillation gains are small; hybrid result is exploratory", options: { bullet: { indent: 14 }, breakLine: true } },
+    { text: "Small training set (1,184 queries); two reranker families", options: { bullet: { indent: 14 }, breakLine: true } },
+    { text: "Distillation gain small on MiniLM (clear on bge); hybrid result exploratory", options: { bullet: { indent: 14 }, breakLine: true } },
     { text: "Telephone line is simulated", options: { bullet: { indent: 14 } } },
   ], { x: 0.7, y: 1.9, w: 3.95, h: 2.9, fontSize: 14, paraSpaceAfter: 8 });
   card(s, 5.15, 1.25, 4.35, 3.75, HEX.navy, "next");
@@ -428,7 +428,7 @@ section("Conclusion");
   const s = slide("TITLE_DARK");
   s.addText("The reranker cannot hear what the transcript lost", { placeholder: "title" });
   s.addText([
-    { text: "Speech costs 7–58% of retrieval quality (17% for real Indian-English speech). Clean fine-tuning makes rerankers fragile; label-free distillation avoids it — but the biggest win is a better first stage.", options: { breakLine: true } },
+    { text: "Speech costs 7–58% of retrieval quality (17% for real Indian-English speech). Clean fine-tuning makes rerankers fragile; label-free distillation avoids it and wins on a larger model — but the biggest win is a better first stage.", options: { breakLine: true } },
     { text: " ", options: { breakLine: true, fontSize: 8 } },
     { text: "Thank you — questions?", options: { bold: true } },
   ], { placeholder: "body" });

@@ -246,18 +246,19 @@ Five: budget the reranker — fewer passages on a CPU, or use a GPU.
 ## Slide 17 — Limitations and next steps  (~45 s)
 
 Our study has limitations. Training speech is synthetic; real speech is only used for testing. Part 1 and Part 2 use
-different speech recognisers. The training set is small, distillation's gains are small, and the hybrid result was an
-exploratory analysis.
+different speech recognisers. The training set is small, distillation's gain on the small model was not significant
+(on the larger model it was), and the hybrid result was an exploratory analysis.
 
-Next, we plan to train on 72,000 real spoken questions from HeySQuAD, re-transcribe SD-QA with Whisper so the whole
-study uses one recogniser, strengthen distillation, and switch our own voice agent to the hybrid pipeline.
+Three pre-registered tests are running now: training on real versus synthetic speech errors from HeySQuAD, hybrid
+search on new real-speech test sets transcribed with Whisper, and distillation from a larger teacher. After that, we
+plan to switch our own voice agent to the hybrid pipeline.
 
 ## Slide 18 — Conclusion  (~30 s)
 
 To conclude: the reranker cannot hear what the transcript lost.
 
 Speech costs between 7 and 58% of search quality, and 17% for real Indian-English speakers. Fine-tuning on clean text
-makes rerankers fragile; label-free distillation avoids that. But the biggest win comes from a better first stage.
+makes rerankers fragile; label-free distillation avoids that, and on a larger model it clearly wins. But the biggest win comes from a better first stage.
 
 Thank you. We're happy to take questions.
 
