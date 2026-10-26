@@ -59,7 +59,7 @@ section("Introduction");
   s.addText([
     { text: "Robustness of neural retrieval to spoken queries — synthetic and real accented speech — and noise-aware training of cross-encoder rerankers for voice agents", options: { breakLine: true } },
     { text: " ", options: { breakLine: true, fontSize: 8 } },
-    { text: "[Student names]  ·  Deep Learning (702AI0C008) + NLP (702AI0C009) mini project  ·  MPSTME, NMIMS", options: { fontSize: 12 } },
+    { text: "Arya Shah (B112)  ·  Teerth Shah (B113)  ·  Urja Singhi (B144)  ·  DL (702AI0C008) + NLP (702AI0C009)  ·  MPSTME, NMIMS", options: { fontSize: 12 } },
   ], { placeholder: "body" });
   s.addNotes("Our project asks a simple question: voice agents search their knowledge base with a speech-recognition transcript, not with what the caller said. How much does that hurt retrieval, and can we train the reranker to cope?");
 }

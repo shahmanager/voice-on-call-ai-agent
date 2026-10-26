@@ -1,8 +1,8 @@
 # Presentation speech — "Does the Reranker Hear You?"
 
 About 18 minutes at a relaxed pace (~130 words per minute). One section per slide. Suggested split for a
-team of four: Speaker 1 — slides 1–4, Speaker 2 — slides 5–9, Speaker 3 — slides 10–13,
-Speaker 4 — slides 14–19. Lines in *italics* are stage directions, not to be read aloud.
+team of three (Arya Shah, Teerth Shah, Urja Singhi): Speaker 1 — slides 1–6, Speaker 2 — slides 7–13,
+Speaker 3 — slides 14–19. Lines in *italics* are stage directions, not to be read aloud.
 
 ---
 
