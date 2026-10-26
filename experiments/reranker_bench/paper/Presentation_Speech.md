@@ -1,8 +1,8 @@
 # Presentation speech — "Does the Reranker Hear You?"
 
-About 17 minutes at a relaxed pace (~130 words per minute). One section per slide. Suggested split for a
+About 18 minutes at a relaxed pace (~130 words per minute). One section per slide. Suggested split for a
 team of four: Speaker 1 — slides 1–4, Speaker 2 — slides 5–9, Speaker 3 — slides 10–13,
-Speaker 4 — slides 14–18. Lines in *italics* are stage directions, not to be read aloud.
+Speaker 4 — slides 14–19. Lines in *italics* are stage directions, not to be read aloud.
 
 ---
 
@@ -229,7 +229,24 @@ cause almost none. A single misheard name costs about a quarter of the search qu
 And in about half of the failures, the right passage never even reaches the reranker. That is why a better
 first search helps more than a better reranker.
 
-## Slide 16 — Implications  (~50 s)
+## Slide 16 — Result 8, three more pre-registered tests  (~60 s)
+
+These three tests used brand-new real-speech data that no model had seen.
+
+First, hybrid search beat keyword search on all three new sets, and every result is statistically significant.
+Our earlier finding is now confirmed.
+
+Second, we distilled from a much bigger teacher model, 568 million parameters, into our small reranker. Now even the
+small model significantly beats its original version on all three test groups. The gains are small, under one
+point, but they are real.
+
+Third, one prediction failed, and we report it honestly. We expected training on real human speech errors to beat
+training on computer-voice errors. It didn't: it was never better, and on one dataset it was much worse. The reason
+is that the real transcripts had twice as many errors, so many training questions no longer said what was asked.
+
+And one more finding: a better speech recogniser cut the loss for South Indian speakers from 25% to 9%.
+
+## Slide 17 — Implications  (~50 s)
 
 So what should someone building a voice agent take from this? Five things.
 
@@ -243,17 +260,17 @@ Four: choose the speech recogniser by measuring it on your own callers.
 
 Five: budget the reranker — fewer passages on a CPU, or use a GPU.
 
-## Slide 17 — Limitations and next steps  (~45 s)
+## Slide 18 — Limitations and next steps  (~45 s)
 
 Our study has limitations. Training speech is synthetic; real speech is only used for testing. Part 1 and Part 2 use
 different speech recognisers. The training set is small, distillation's gain on the small model was not significant
 (on the larger model it was), and the hybrid result was an exploratory analysis.
 
-Three pre-registered tests are running now: training on real versus synthetic speech errors from HeySQuAD, hybrid
-search on new real-speech test sets transcribed with Whisper, and distillation from a larger teacher. After that, we
-plan to switch our own voice agent to the hybrid pipeline.
+All six pre-registered tests are now finished; five were supported and one was not. Next, we want to rerank several
+speech-recognition guesses instead of one transcript, train on larger and cleaner real speech, and switch our own
+voice agent to hybrid search with a distilled reranker.
 
-## Slide 18 — Conclusion  (~30 s)
+## Slide 19 — Conclusion  (~30 s)
 
 To conclude: the reranker cannot hear what the transcript lost.
 

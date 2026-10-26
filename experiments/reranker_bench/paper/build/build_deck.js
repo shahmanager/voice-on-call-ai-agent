@@ -381,6 +381,24 @@ section("Part 3: pre-registered follow-up");
   s.addNotes("We aligned every question with its transcript and tagged each word with spaCy. A misheard named entity alone costs 0.27 nDCG@10 on SD-QA. In about half of all failures the correct passage is not even in the top 25 that the reranker sorts.");
 }
 
+{
+  const s = slide("CONTENT", "Result 8: three more pre-registered tests on new real speech");
+  const hdr = (t) => ({ text: t, options: { bold: true, color: "FFFFFF", fill: { color: HEX.navy }, align: "center" } });
+  const cell = (t, o = {}) => ({ text: t, options: { align: "center", ...o } });
+  const rows = [
+    [hdr("Test"), hdr("Result"), hdr("Verdict")],
+    [cell("Hybrid search beats keyword search (3 new real-speech sets)", { align: "left" }), cell("+0.085 / +0.046 / +0.010 nDCG@10, all significant"), cell("Confirmed", { bold: true, color: HEX.teal })],
+    [cell("Distillation from a 568M teacher into the small reranker", { align: "left" }), cell("+0.006 to +0.008 on all 3 test groups, all significant"), cell("Confirmed", { bold: true, color: HEX.teal })],
+    [cell("Training on real speech errors beats synthetic ones", { align: "left" }), cell("Never better; much worse on SLUE (0.385 vs 0.447)"), cell("Not supported", { bold: true, color: HEX.coral })],
+  ];
+  s.addTable(rows, { x: 0.4, y: 1.25, w: 9.2, colW: [3.7, 3.8, 1.7], fontSize: 13, fontFace: "Calibri", color: "1B2333",
+    border: { type: "solid", pt: 0.5, color: "C9D3DC" }, rowH: 0.62, fill: { color: "FFFFFF" } });
+  card(s, 0.4, 3.95, 9.2, 1.05, "EEF3F7", "p3-note");
+  txt(s, [{ text: "Why real speech didn't help: ", options: { bold: true } }, { text: "the real recordings' transcripts had twice the errors of the synthetic ones (15% vs 7.5% WER), so more training questions no longer said what was asked. And a stronger recogniser (Whisper large-v3-turbo) cut India-South's loss from 25% to 9%." }],
+    { x: 0.6, y: 4.0, w: 8.8, h: 0.95, fontSize: 13, color: C.text2, valign: "middle" });
+  s.addNotes("All three tests used new data that no model had been evaluated on. We report the failed test too: that is part of honest pre-registration.");
+}
+
 // ---------------------------------------------------------------- 11. implications
 section("Conclusion");
 {
@@ -407,17 +425,17 @@ section("Conclusion");
   txt(s, "Limitations", { x: 0.7, y: 1.4, w: 4, h: 0.4, fontSize: 17, bold: true, color: C.text2 });
   txt(s, [
     { text: "Training speech is synthetic; real speech is test-only", options: { bullet: { indent: 14 }, breakLine: true } },
-    { text: "Different ASR in Part 1 (Whisper) and Part 2 (Google, 2021)", options: { bullet: { indent: 14 }, breakLine: true } },
+    { text: "Real-speech training set small and noisy (1,985 questions)", options: { bullet: { indent: 14 }, breakLine: true } },
     { text: "Small training set (1,184 queries); two reranker families", options: { bullet: { indent: 14 }, breakLine: true } },
-    { text: "Distillation gain small on MiniLM (clear on bge); hybrid result exploratory", options: { bullet: { indent: 14 }, breakLine: true } },
+    { text: "Distillation gains small in absolute terms (but significant)", options: { bullet: { indent: 14 }, breakLine: true } },
     { text: "Telephone line is simulated", options: { bullet: { indent: 14 } } },
   ], { x: 0.7, y: 1.9, w: 3.95, h: 2.9, fontSize: 14, paraSpaceAfter: 8 });
   card(s, 5.15, 1.25, 4.35, 3.75, HEX.navy, "next");
   txt(s, "Next steps", { x: 5.35, y: 1.4, w: 4, h: 0.4, fontSize: 17, bold: true, color: C.background1 });
   txt(s, [
-    { text: "Running now (pre-registered): real vs synthetic training (HeySQuAD)", options: { bullet: { indent: 14 }, breakLine: true } },
-    { text: "Hybrid search on new real-speech sets (Whisper SD-QA, SLUE)", options: { bullet: { indent: 14 }, breakLine: true } },
-    { text: "Distillation from a 568M teacher", options: { bullet: { indent: 14 }, breakLine: true } },
+    { text: "Rerank several ASR guesses (N-best), not one transcript", options: { bullet: { indent: 14 }, breakLine: true } },
+    { text: "Larger, cleaner real-speech training data", options: { bullet: { indent: 14 }, breakLine: true } },
+    { text: "Distil into larger students", options: { bullet: { indent: 14 }, breakLine: true } },
     { text: "Switch the voice agent to hybrid → reranker", options: { bullet: { indent: 14 }, breakLine: true } },
     { text: "Record real phone queries from our team", options: { bullet: { indent: 14 } } },
   ], { x: 5.35, y: 1.9, w: 3.95, h: 2.9, fontSize: 14, paraSpaceAfter: 8, color: C.background1 });
@@ -428,7 +446,7 @@ section("Conclusion");
   const s = slide("TITLE_DARK");
   s.addText("The reranker cannot hear what the transcript lost", { placeholder: "title" });
   s.addText([
-    { text: "Speech costs 7–58% of retrieval quality (17% for real Indian-English speech). Clean fine-tuning makes rerankers fragile; label-free distillation avoids it and wins on a larger model — but the biggest win is a better first stage.", options: { breakLine: true } },
+    { text: "Speech costs 7–58% of retrieval quality (17% for real Indian-English speech). Clean fine-tuning makes rerankers fragile; label-free distillation avoids it and significantly improves on the original — but the biggest wins are a better first stage and a better recogniser.", options: { breakLine: true } },
     { text: " ", options: { breakLine: true, fontSize: 8 } },
     { text: "Thank you — questions?", options: { bold: true } },
   ], { placeholder: "body" });
