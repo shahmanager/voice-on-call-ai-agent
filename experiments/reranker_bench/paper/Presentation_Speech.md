@@ -125,7 +125,9 @@ else. It cannot fix the problem, because it only ever sees the broken transcript
 
 ## Slide 8 — Result 2  (~80 s)
 
-Second result — the training experiment.
+Second result — the training experiment. All numbers on this slide and the next are **nDCG@10**: a search-quality
+score from 0 to 1 for how well the top 10 results are ordered, with more credit for correct passages near the top.
+Higher is better.
 
 *Point to the grey and blue bars.*
 
@@ -149,7 +151,9 @@ small and not statistically significant. What it does is avoid the damage that o
 This table shows the same result per dataset for telephone questions. Double daggers mean significantly better than
 the clean control.
 
-Look at NFCorpus, the medical dataset. Every model trained with labels got worse there — 0.157 dropped to about 0.12.
+Look at NFCorpus, the medical dataset. The original reranker scores 0.157 on phone-line questions — low, because
+almost every one- or two-word medical question was misheard. Every model trained with labels made this worse,
+dropping to about 0.12, roughly a quarter lower.
 Our explanation is that this dataset has many correct answers per question, but not all are labelled, so training
 treated some correct documents as wrong. Distillation uses no labels — and it does not have this problem: 0.156.
 That supports our explanation.

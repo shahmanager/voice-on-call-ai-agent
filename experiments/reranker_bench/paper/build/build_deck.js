@@ -215,7 +215,7 @@ section("Results");
   ], {
     x: 0.4, y: 1.15, w: 6.0, h: 3.9, barDir: "col", barGrouping: "clustered",
     chartColors: [HEX.slate, HEX.navy, HEX.coral, HEX.teal, "6B4E9B"],
-    showTitle: true, title: "nDCG@10, average of 3 datasets × 3 seeds", titleFontSize: 13, titleColor: HEX.navy, titleFontFace: "+mn-lt",
+    showTitle: true, title: "Search quality (nDCG@10, 0 to 1, higher is better), avg. of 3 datasets × 3 seeds", titleFontSize: 13, titleColor: HEX.navy, titleFontFace: "+mn-lt",
     showValue: true, dataLabelPosition: "outEnd", dataLabelFontSize: 7, dataLabelFormatCode: "0.000", dataLabelColor: "1B2333", dataLabelFontFace: "+mn-lt",
     showLegend: true, legendPos: "b", legendFontSize: 10, legendFontFace: "+mn-lt",
     catAxisLabelColor: "1B2333", valAxisLabelColor: "6B7A8F", catAxisLabelFontSize: 11, valAxisLabelFontSize: 10,
@@ -236,7 +236,7 @@ section("Results");
 
 // ---------------------------------------------------------------- 9. result 2 table
 {
-  const s = slide("CONTENT", "Telephone queries, per dataset (3 seeds)");
+  const s = slide("CONTENT", "Phone-line questions: search quality per dataset");
   const hdr = (t) => ({ text: t, options: { bold: true, color: "FFFFFF", fill: { color: HEX.navy }, align: "center" } });
   const cell = (t, o = {}) => ({ text: t, options: { align: "center", ...o } });
   const rows = [
@@ -249,7 +249,7 @@ section("Results");
   ];
   s.addTable(rows, { x: 0.5, y: 1.3, w: 9.0, colW: [2.7, 2.1, 2.1, 2.1], fontSize: 14, fontFace: "Calibri", color: "1B2333",
     border: { type: "solid", pt: 0.5, color: "C9D3DC" }, rowH: 0.42, fill: { color: "FFFFFF" } });
-  txt(s, "nDCG@10, fixed-budget protocol, mean over seeds 0–2.  ‡ significantly better than FT-clean (paired randomization test, Holm-corrected, p < 0.05)",
+  txt(s, "Values: nDCG@10 (0–1, higher is better), fixed-budget protocol, mean over seeds 0–2.  ‡ significantly better than FT-clean (paired randomization test, Holm-corrected, p < 0.05)",
     { x: 0.5, y: 3.9, w: 9.0, h: 0.45, fontSize: 11, color: C.accent5 });
   card(s, 0.5, 4.4, 9.0, 0.65, "FDECE7", "nf-note");
   txt(s, "NFCorpus is hurt by every labelled model (incomplete judgments turn relevant documents into \"negatives\"); label-free distillation is not.",
