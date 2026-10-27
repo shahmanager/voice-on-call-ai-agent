@@ -39,9 +39,54 @@ pres.defineSlideMaster({
 
 let secTitle = "";
 const section = (title) => { pres.addSection({ title }); secTitle = title; };
+// "In simple words" strip at the bottom of each content slide: one or two plain sentences the
+// presenter can read aloud and then explain in their own words.
+const SIMPLE = {
+  "Voice agents search with what they heard":
+    "The voice robot searches using the words it heard. If it mishears a key word, every later step works with the wrong word.",
+  "Four research questions":
+    "We measure how much speech mistakes hurt search, test four ways to train the reranker, check its speed, and test real accents.",
+  "What prior work covers, and the gap":
+    "Others studied speech errors or typing mistakes, but nobody trained a reranker to handle speech mistakes. That is our gap.",
+  "Data: three domains, two audio channels, five accents":
+    "A computer read 1,270 questions aloud in five accents; Whisper wrote down what it heard from a clear mic and a noisy phone line.",
+  "Fine-tuning design: a controlled experiment":
+    "Same reranker, trained four ways. Only the training method changes, so any difference in results comes from the method.",
+  "Result 1: speech hurts every pipeline":
+    "Search quality is scored from 0 to 1 (nDCG@10). The reranker raises the score, but spoken questions still lose 24–58% on a phone line.",
+  "Result 2: distillation avoids the fine-tuning damage":
+    "Training on typed questions made the reranker worse with speech. The teacher method (distillation) caused no damage.",
+  "Phone-line questions: search quality per dataset":
+    "Medical scores fell from 0.157 to 0.12 with labelled training, because many correct answers were never labelled. Distillation kept 0.156.",
+  "Result 3: reranking depth must fit the voice turn":
+    "A voice reply has about 1 second. Reranking 25 passages on a normal computer takes 1.1 s, so rerank fewer or use a GPU.",
+  "Part 2 data: real speakers, 11 English dialects":
+    "Next we tested real people: 747 questions read aloud in 11 English accents, including North and South Indian English.",
+  "Result 4: Indian-English speakers lose the most":
+    "Real speech costs 11% on average and 17% for Indian English. For Indian speakers, the Indian recogniser did worse than the US one.",
+  "Result 5: the first stage matters most":
+    "Giving the reranker a better shortlist (hybrid search) helped far more (+9 points) than changing the reranker (under 0.5 points).",
+  "Result 6: on a modern reranker, distillation wins":
+    "On a model 10 times bigger, typed-only training hurt again, and the teacher method clearly won: better in 7 of 9 tests, never worse.",
+  "Result 7: content words break retrieval":
+    "Misheard names, nouns and numbers cause the damage; small words like 'the' do not. Half the time the right answer never reaches the reranker.",
+  "Result 8: final tests on new real speech":
+    "On new data: hybrid search confirmed, a bigger teacher helped even the small model, but training on real voices did not help.",
+  "What this means for building voice agents":
+    "Fix the speech recogniser and the search first, train the reranker with the teacher method, and test with your real users.",
+  "Limitations and next steps":
+    "Five of our six planned predictions held. Next: use several speech guesses, more real voices, and put this in our voice agent.",
+};
+
 const slide = (master, title) => {
   const s = pres.addSlide({ masterName: master, sectionTitle: secTitle });
   if (title) s.addText(title, { placeholder: "title" });
+  if (SIMPLE[title]) {
+    s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 0.4, y: 5.1, w: 8.65, h: 0.42, rectRadius: 0.06,
+      fill: { color: "EAF4F2" }, line: { color: "EAF4F2" }, objectName: "simple-words" });
+    s.addText([{ text: "In simple words: ", options: { bold: true, color: "17A398" } }, { text: SIMPLE[title], options: { color: "1B2333" } }],
+      { isTextBox: true, x: 0.5, y: 5.1, w: 8.45, h: 0.42, fontSize: 10.5, valign: "middle", margin: 0 });
+  }
   return s;
 };
 const txt = (s, text, o) => s.addText(text, { isTextBox: true, fontSize: 14, color: C.text1, valign: "top", margin: 0, ...o });
@@ -382,7 +427,7 @@ section("Part 3: pre-registered follow-up");
 }
 
 {
-  const s = slide("CONTENT", "Result 8: three more pre-registered tests on new real speech");
+  const s = slide("CONTENT", "Result 8: final tests on new real speech");
   const hdr = (t) => ({ text: t, options: { bold: true, color: "FFFFFF", fill: { color: HEX.navy }, align: "center" } });
   const cell = (t, o = {}) => ({ text: t, options: { align: "center", ...o } });
   const rows = [
