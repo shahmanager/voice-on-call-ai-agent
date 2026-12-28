@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import oncall_kb
 import oncall_engineer
+import oncall_reranker
 import agent_toolkit
 import voice_pipecat
 from agent_runtime import ApprovalRequired
@@ -388,6 +389,93 @@ class ToolkitTests(unittest.TestCase):
             self.assertEqual(wb_a["counts"]["records"], 1)
             self.assertEqual(wb_b["counts"]["orders"], 0)
             self.assertEqual(wb_b["counts"]["records"], 0)
+
+
+class RerankerSeamTests(unittest.TestCase):
+    """The second retrieval stage: it may improve the order, never cost the answer."""
+
+    ENV = ("ONCALL_RERANKER", "ONCALL_RERANKER_POOL", "ONCALL_RERANKER_ALPHA",
+           "ONCALL_RERANKER_MIN_SCORE")
+
+    def setUp(self):
+        self._saved = {key: os.environ.pop(key, None) for key in self.ENV}
+        oncall_reranker.reset()
+
+    def tearDown(self):
+        oncall_reranker.reset()
+        for key, value in self._saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    @staticmethod
+    def _pool():
+        return [{"body": "battery light", "score": 9.0},
+                {"body": "clean the nozzles", "score": 5.0},
+                {"body": "print density", "score": 1.0}]
+
+    def test_closed_seam_keeps_first_stage_order_and_leaves_inputs_untouched(self):
+        pool = self._pool()
+        results, mode = oncall_reranker.rerank("q", pool, limit=2)
+        self.assertEqual(mode, "bm25")
+        self.assertEqual([hit["body"] for hit in results], ["battery light", "clean the nozzles"])
+        self.assertNotIn("bm25_rank", pool[0])           # the caller's dicts are not mutated
+
+    def test_scorer_reorders_on_raw_scores_not_rounded_display_values(self):
+        # 0.12341 and 0.12344 both display as 0.1234; sorting on the rounded value would tie
+        # and fall back to first-stage order, hiding a real (if small) model preference.
+        oncall_reranker.set_scorer(lambda q, p: [0.12341, 0.12344, 0.0], name="t")
+        results, mode = oncall_reranker.rerank("q", self._pool(), limit=3)
+        self.assertEqual(mode, "t")
+        self.assertEqual(results[0]["body"], "clean the nozzles")
+        self.assertEqual(results[0]["bm25_rank"], 2)
+
+    def test_failing_scorer_degrades_to_first_stage_order(self):
+        def boom(query, passages):
+            raise RuntimeError("model unavailable")
+        oncall_reranker.set_scorer(boom, name="t")
+        results, mode = oncall_reranker.rerank("q", self._pool(), limit=3)
+        self.assertEqual(mode, "bm25_fallback:RuntimeError")
+        self.assertEqual(results[0]["body"], "battery light")
+
+    def test_alpha_one_reproduces_first_stage_and_alpha_blends(self):
+        oncall_reranker.set_scorer(lambda q, p: [0.0, 1.0, 0.9], name="t")
+        only_bm25, _ = oncall_reranker.rerank("q", self._pool(), limit=3, alpha=1.0)
+        self.assertEqual([h["body"] for h in only_bm25],
+                         ["battery light", "clean the nozzles", "print density"])
+        only_model, _ = oncall_reranker.rerank("q", self._pool(), limit=3, alpha=0.0)
+        self.assertEqual(only_model[0]["body"], "clean the nozzles")
+        self.assertEqual(only_model[-1]["body"], "battery light")
+        blended, _ = oncall_reranker.rerank("q", self._pool(), limit=3, alpha=0.5)
+        # Normalised: bm25 (1.0, .5, 0) and model (0, 1, .9) -> fused (.5, .75, .45).
+        self.assertEqual([h["body"] for h in blended],
+                         ["clean the nozzles", "battery light", "print density"])
+
+    def test_low_confidence_abstains_and_kb_search_reports_an_honest_miss(self):
+        oncall_reranker.set_scorer(lambda q, p: [-3.0] * len(p), name="t")
+        results, mode = oncall_reranker.rerank("q", self._pool(), limit=3, min_score=0.0)
+        self.assertEqual(results, [])
+        self.assertEqual(mode, "t:abstained")
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "kb.db"
+            oncall_engineer.seed_demo_knowledge(db)
+            os.environ["ONCALL_RERANKER_MIN_SCORE"] = "0"
+            out = oncall_kb.kb_search(db, "faded patchy print nozzles", device_family="bentsai")
+            self.assertFalse(out["found"])
+            self.assertEqual(out["rerank"], "t:abstained")
+            self.assertIn("threshold", out["reason"])
+
+    def test_pool_size_comes_from_the_environment_and_latency_is_reported(self):
+        os.environ["ONCALL_RERANKER_POOL"] = "40"
+        oncall_reranker.set_scorer(lambda q, p: [1.0] * len(p), name="t")
+        self.assertEqual(oncall_reranker.candidate_pool(3), 40)
+        with tempfile.TemporaryDirectory() as temp:
+            db = Path(temp) / "kb.db"
+            oncall_engineer.seed_demo_knowledge(db)
+            out = oncall_kb.kb_search(db, "faded patchy print nozzles", device_family="bentsai")
+            self.assertTrue(out["found"])
+            self.assertGreaterEqual(out["rerank_ms"], 0.0)
 
 
 if __name__ == "__main__":

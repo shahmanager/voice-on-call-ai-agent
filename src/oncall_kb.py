@@ -30,10 +30,13 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+import oncall_reranker
 
 MAX_CHUNK_WORDS = 180
 MIN_CHUNK_WORDS = 12
@@ -465,14 +468,19 @@ def kb_search(db_path: Path, query: str, *, device_family: str = "", tenant_id: 
         return {"found": False, "reason": "no searchable terms in the query",
                 "query": query, "device_family": family, "results": [], "mode": "none"}
 
+    # Two-stage retrieval. BM25 is the fast recall stage: when a re-ranker is active it
+    # shortlists a larger candidate pool, and the model decides the final order. With the seam
+    # closed this fetches exactly `limit` rows, as it always did.
+    pool = oncall_reranker.candidate_pool(limit)
+
     with connect(db_path) as db:
         mode = "fts5" if _has_fts(db) else "token_overlap"
         if mode == "fts5":
-            rows = _search_fts(db, tokens, tenant, family, limit)
+            rows = _search_fts(db, tokens, tenant, family, pool)
         else:
-            rows = _search_overlap(db, tokens, tenant, family, limit)
+            rows = _search_overlap(db, tokens, tenant, family, pool)
 
-    results = [
+    candidates = [
         {
             "doc_title": row["doc_title"],
             "section": row["section"],
@@ -484,13 +492,25 @@ def kb_search(db_path: Path, query: str, *, device_family: str = "", tenant_id: 
         }
         for row in rows
     ]
+    started = time.perf_counter()
+    results, rerank_mode = oncall_reranker.rerank(query, candidates, limit=limit)
+    rerank_ms = round((time.perf_counter() - started) * 1000.0, 2)
+    if results:
+        reason = ""
+    elif rerank_mode.endswith(":abstained"):
+        reason = "the best passage scored below the re-ranker's relevance threshold"
+    else:
+        reason = "no passage in the ingested manuals matched"
     return {
         "found": bool(results),
         "query": query,
         "tenant_id": tenant,
         "device_family": family or "any",
         "mode": mode,
-        "reason": "" if results else "no passage in the ingested manuals matched",
+        "rerank": rerank_mode,
+        "rerank_ms": rerank_ms,
+        "candidates_considered": len(candidates),
+        "reason": reason,
         "results": results,
     }
 
